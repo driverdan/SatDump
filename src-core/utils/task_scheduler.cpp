@@ -1,23 +1,30 @@
 #include "task_scheduler.h"
 #include "core/plugin.h"
+#include <algorithm>
 #include <chrono>
 #include <limits>
 #include <thread>
 
 namespace satdump
 {
-    void TaskScheduler::thread_func()
+    namespace
     {
-        while (running)
+        // Longest the thread waits at once, in seconds
+        constexpr time_t MAX_WAIT = 1;
+    } // namespace
+
+    void TaskScheduler::thread_func(std::shared_ptr<State> st)
+    {
+        while (st->running)
         {
             // Lock the mutex and set up
-            std::unique_lock<std::mutex> lock(task_mtx);
+            std::unique_lock<std::mutex> lock(st->task_mtx);
             time_t sleep_for = std::numeric_limits<time_t>::max();
             time_t wait_began = time(0);
             ScheduledTask *task_to_run = nullptr;
 
             // Look for next task to run
-            for (auto &this_task : scheduled_tasks)
+            for (auto &this_task : st->scheduled_tasks)
             {
                 // This task is already due! Run it
                 time_t next_run = this_task.second.last_run + this_task.second.run_interval;
@@ -29,23 +36,26 @@ namespace satdump
                 }
 
                 // This task is the next one to run
-                else if (sleep_for > wait_began - next_run)
+                else if (sleep_for > next_run - wait_began)
                 {
                     sleep_for = next_run - wait_began;
                     task_to_run = &this_task.second;
                 }
             }
 
-            // Sleep until next task, or we are woken up
-            needs_update = false;
+            // Sleep until next task, or we are woken up.
+            // Waits are capped, so a wakeup from stop() that came at the wrong time (it does not
+            // always take the mutex, see stop()) delays stopping by at most MAX_WAIT. This also
+            // keeps the wait well within range when no task is scheduled (#186)
+            st->needs_update = false;
             if (sleep_for > 0)
-                cv.wait_for(lock, std::chrono::seconds(sleep_for), [this] { return !running || needs_update; });
+                st->cv.wait_for(lock, std::chrono::seconds(std::min(sleep_for, MAX_WAIT)), [&st] { return !st->running || st->needs_update; });
             std::this_thread::sleep_for(std::chrono::milliseconds(10)); // TODOREWORK. Hogs CPU otherwise...
 
             // Stop/Restart loop if needed
-            if (!running || needs_update ||          // We were woken up because of a change in the program
+            if (!st->running || st->needs_update || // We were woken up because of a change in the program
                 task_to_run == nullptr ||            // Spurious wake when no task scheduled
-                wait_began + sleep_for > time(NULL)) // Spurious wake
+                wait_began + sleep_for > time(NULL)) // Spurious wake, or a capped wait
                 continue;
 
             // Run the task that should be due now, and mark it for next run
@@ -56,32 +66,41 @@ namespace satdump
 
     TaskScheduler::TaskScheduler() {}
 
-    void TaskScheduler::start_thread() { task_thread = std::thread(&TaskScheduler::thread_func, this); }
+    void TaskScheduler::start_thread() { task_thread = std::thread(&TaskScheduler::thread_func, st); }
+
+    bool TaskScheduler::on_task_thread() const { return task_thread.joinable() && task_thread.get_id() == std::this_thread::get_id(); }
 
     void TaskScheduler::stop()
     {
-        // Set before taking the mutex, which the thread holds while it runs a task, so that it
-        // does not start another task once the current one returns
-        running = false;
+        // Checked by the thread before it runs a task, so it does not start another one once the
+        // task in progress returns
+        st->running = false;
 
-        // Stopped from within a task (e.g. it called exit()). The thread holds the mutex and cannot
-        // wait for itself, but it exits once the task returns
-        if (task_thread.joinable() && task_thread.get_id() == std::this_thread::get_id())
-        {
-            task_thread.detach();
+        // Called from within a task (e.g. it called exit() or exitSatDump()). The thread exits
+        // once the task returns. It holds the mutex, and cannot wait for itself
+        if (on_task_thread())
             return;
-        }
 
         // Taking the mutex before notifying means the thread either has not checked the wait
-        // predicate yet, and sees running is false, or is already waiting, and gets the wakeup.
-        // It cannot miss it in between (#185)
-        {
-            std::lock_guard<std::mutex> lock(task_mtx);
-        }
-        cv.notify_one();
+        // predicate yet, and sees running is false, or is already waiting, and gets the wakeup
+        // (#185). The mutex is only tried, never waited for: the thread holds it while a task
+        // runs, and on Windows, exit handlers of a DLL run after the thread was terminated, maybe
+        // while holding it. If the try fails, the wait cap in thread_func() bounds the delay
+        if (st->task_mtx.try_lock())
+            st->task_mtx.unlock();
+        st->cv.notify_all();
+
         if (task_thread.joinable())
             task_thread.join();
     }
 
-    TaskScheduler::~TaskScheduler() { stop(); }
+    TaskScheduler::~TaskScheduler()
+    {
+        stop();
+
+        // Destroyed from within a task. The thread holds its own reference to the state, so it
+        // can exit safely once the task returns
+        if (on_task_thread())
+            task_thread.detach();
+    }
 } // namespace satdump

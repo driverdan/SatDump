@@ -1,5 +1,6 @@
 #include "core/plugin.h"
 #include "utils/task_scheduler.h"
+#include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <condition_variable>
@@ -9,6 +10,13 @@
 #include <mutex>
 #include <string>
 #include <thread>
+
+#ifndef _WIN32
+#include <csignal>
+#include <cstdlib>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 // TaskScheduler fires due tasks through the global satdump::eventBus. EventBus has no way to remove
 // handlers, so each test registers a handler for an event type private to this file; the handler
@@ -92,6 +100,45 @@ namespace
     struct SchedEventK
     {
         int payload;
+    };
+    struct SchedEventL
+    {
+        int payload;
+    };
+    struct SchedEventM
+    {
+        int payload;
+    };
+    struct SchedEventN
+    {
+        int payload;
+    };
+    struct SchedEventO
+    {
+        int payload;
+    };
+
+    // Set from within a task, waited for by the test
+    struct Flag
+    {
+        std::mutex mtx;
+        std::condition_variable cv;
+        bool set = false;
+
+        void raise()
+        {
+            {
+                std::lock_guard<std::mutex> l(mtx);
+                set = true;
+            }
+            cv.notify_all();
+        }
+
+        bool wait(std::chrono::milliseconds timeout)
+        {
+            std::unique_lock<std::mutex> l(mtx);
+            return cv.wait_for(l, timeout, [&] { return set; });
+        }
     };
 
     template <typename T>
@@ -179,6 +226,8 @@ TEST_CASE("TaskScheduler add_task with an existing name replaces the task", "[ut
 // Stopping used to set `running` and notify without the mutex, so the wakeup was lost if it came
 // between the thread checking its wait predicate and starting to wait, and stopping then blocked
 // until the next task was due, here an hour away (#185). The ctest timeout catches a hang.
+// The window is very small: master's scheduler passed 5000 iterations of this loop, so this test
+// guards against slow stopping in general rather than reliably catching that race.
 TEST_CASE("TaskScheduler stops at once while waiting for a far away task", "[utils][task_scheduler]")
 {
     auto rec = listen<SchedEventJ>("far");
@@ -248,6 +297,130 @@ TEST_CASE("TaskScheduler stop waits for the running task and runs no more", "[ut
     CHECK(gate->runs == 1);
 }
 
+// A task may stop the scheduler, e.g. through exit() and exitSatDump(), or the crash handler
+// calling exit() on the thread that crashed. That must neither deadlock (the thread holds the
+// mutex while it runs a task, and cannot join itself) nor leave the thread using freed memory.
+TEST_CASE("TaskScheduler stop can be called repeatedly from within a task", "[utils][task_scheduler]")
+{
+    auto flag = std::make_shared<Flag>();
+    satdump::TaskScheduler sched;
+    satdump::TaskScheduler *raw = &sched;
+    satdump::eventBus->register_handler<SchedEventL>(
+        [flag, raw](SchedEventL e)
+        {
+            if (e.payload != 1)
+                return;
+            raw->stop();
+            raw->stop();
+            raw->stop();
+            flag->raise();
+        });
+    sched.add_task("unit_test_stop_in_task", std::make_shared<SchedEventL>(SchedEventL{1}), 0, 1);
+    sched.start_thread();
+
+    REQUIRE(flag->wait(LONG_TIMEOUT));
+    // Then stopped and destroyed from this thread, which waits for the thread to exit
+    sched.stop();
+}
+
+TEST_CASE("TaskScheduler can be stopped from a task, then destroyed from another thread", "[utils][task_scheduler]")
+{
+    auto flag = std::make_shared<Flag>();
+    auto runs = std::make_shared<std::atomic<int>>(0);
+    auto sched = std::make_unique<satdump::TaskScheduler>();
+    satdump::TaskScheduler *raw = sched.get();
+    satdump::eventBus->register_handler<SchedEventM>(
+        [flag, runs, raw](SchedEventM e)
+        {
+            if (e.payload != 2)
+                return;
+            (*runs)++;
+            raw->stop();
+            flag->raise();
+            // Still running when the scheduler is destroyed: the destructor must wait for it
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        });
+    // Due at once, then every second, but must not run again once stopped
+    sched->add_task("unit_test_stop_then_destroy", std::make_shared<SchedEventM>(SchedEventM{2}), 0, 1);
+    sched->start_thread();
+
+    REQUIRE(flag->wait(LONG_TIMEOUT));
+    sched.reset();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    CHECK(*runs == 1);
+}
+
+TEST_CASE("TaskScheduler can be destroyed from within its own task", "[utils][task_scheduler]")
+{
+    auto flag = std::make_shared<Flag>();
+    auto holder = std::make_shared<std::unique_ptr<satdump::TaskScheduler>>(std::make_unique<satdump::TaskScheduler>());
+    satdump::eventBus->register_handler<SchedEventN>(
+        [flag, holder](SchedEventN e)
+        {
+            if (e.payload != 3)
+                return;
+            holder->reset(); // What exitSatDump() does, when exit() is called from a task
+            flag->raise();
+        });
+    (*holder)->add_task("unit_test_destroy_in_task", std::make_shared<SchedEventN>(SchedEventN{3}), 0, 1);
+    (*holder)->start_thread();
+
+    REQUIRE(flag->wait(LONG_TIMEOUT));
+    CHECK(*holder == nullptr);
+    // The detached thread exits on its own once the task returns, without touching the freed
+    // scheduler (a sanitizer build would report it otherwise)
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+}
+
+#ifndef _WIN32
+namespace
+{
+    satdump::TaskScheduler *exit_test_sched = nullptr;
+
+    // Like exitSatDump(): stops and destroys the scheduler, from an atexit() handler
+    void exitTestHandler()
+    {
+        exit_test_sched->stop();
+        exit_test_sched->stop();
+        delete exit_test_sched;
+        exit_test_sched = nullptr;
+    }
+} // namespace
+
+// exit() from a task (or the crash handler on that thread) must terminate the process. A child
+// process tries it, as exit() ends the test program otherwise
+TEST_CASE("TaskScheduler lets a task call exit()", "[utils][task_scheduler]")
+{
+    pid_t pid = fork();
+    REQUIRE(pid >= 0);
+    if (pid == 0)
+    {
+        // Child: only this thread exists now. Give up if exit() hangs, so the test fails instead
+        alarm(20);
+        exit_test_sched = new satdump::TaskScheduler();
+        std::atexit(exitTestHandler);
+        satdump::eventBus->register_handler<SchedEventO>([](SchedEventO e) { std::exit(e.payload); });
+        exit_test_sched->add_task("unit_test_exit", std::make_shared<SchedEventO>(SchedEventO{42}), 0, 3600);
+        exit_test_sched->start_thread();
+        std::this_thread::sleep_for(std::chrono::seconds(30));
+        _exit(1); // exit() was never called
+    }
+
+    int status = 0;
+    pid_t r = 0;
+    for (int i = 0; i < 300 && (r = waitpid(pid, &status, WNOHANG)) == 0; i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (r == 0)
+    {
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+    }
+    REQUIRE(r == pid);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 42);
+}
+#endif
+
 TEST_CASE("TaskScheduler destructor without start_thread is safe", "[utils][task_scheduler]")
 {
     auto rec = listen<SchedEventH>("unstarted");
@@ -258,11 +431,12 @@ TEST_CASE("TaskScheduler destructor without start_thread is safe", "[utils][task
     CHECK(rec->count("unstarted") == 0);
 }
 
-// Bug: task_scheduler.cpp:30 compares against `wait_began - next_run` instead of
-// `next_run - wait_began`. That comparison is always true for future tasks, so the scheduler
-// sleeps until the *last* future task in map order rather than the earliest one. Here the task
-// due in ~1 s is shadowed by one due in an hour and never fires.
-TEST_CASE("TaskScheduler runs the earliest future task when several are pending", "[utils][task_scheduler][!shouldfail]")
+// task_scheduler.cpp used to compare against `wait_began - next_run` instead of
+// `next_run - wait_began`, which is always true for future tasks, so the scheduler slept until the
+// *last* future task in map order rather than the earliest one (#186). Here the task due in ~1 s
+// would be shadowed by one due in an hour. Waits are now also capped at 1 s, which would hide that
+// bug, so this test also passes with the comparison reverted.
+TEST_CASE("TaskScheduler runs the earliest future task when several are pending", "[utils][task_scheduler]")
 {
     auto rec = listen<SchedEventG>("soon");
     {
