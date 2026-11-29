@@ -69,7 +69,7 @@ namespace fazzt
                 uint16_t part = fazzt_frame[9] << 8 | fazzt_frame[8];
                 if (part < files_in_progress[id].parts)
                 {
-                    memcpy(&files_in_progress[id].data[part * PAYLOAD_SIZE], &fazzt_frame[16], std::min<int>(PAYLOAD_SIZE, fazzt_frame.size() - 16));
+                    memcpy(&files_in_progress[id].data[part * PAYLOAD_SIZE], fazzt_frame.data() + 16, std::min<int>(PAYLOAD_SIZE, fazzt_frame.size() - 16));
                     files_in_progress[id].has_parts[part] = true;
                     files_in_progress[id].last_pkt_time = time(0);
                 }
