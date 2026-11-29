@@ -53,6 +53,67 @@ TEST_CASE("ndsp New2OldBlock forwards buffers to a legacy stream", "[dsp][legacy
     CHECK(sizes == std::vector<int>{250, 250, 250, 250});
 }
 
+// #445: an input buffer larger than the legacy stream buffers used to be copied
+// in one go, overflowing writeBuf. It must be forwarded in chunks.
+TEST_CASE("ndsp New2OldBlock splits buffers larger than the legacy stream", "[dsp][legacy][new2old]")
+{
+    auto b = std::make_shared<New2OldBlock<complex_t>>();
+    b->old_stream = std::make_shared<dsp::stream<complex_t>>(100);
+    auto old = b->old_stream;
+    REQUIRE(old->getBufferSize() == 100);
+    auto in = std::make_shared<DSPStream>(4);
+    b->set_input({"in", DSP_SAMPLE_TYPE_CF32, in}, 0);
+
+    auto data = ndsp_test::randomComplex(350, 73);
+    std::vector<complex_t> got;
+    std::vector<int> sizes;
+    std::atomic<bool> reader_done{false};
+    std::thread reader(
+        [&]()
+        {
+            while (got.size() < data.size())
+            {
+                int n = old->read();
+                if (n < 0)
+                    break;
+                got.insert(got.end(), old->readBuf, old->readBuf + n);
+                sizes.push_back(n);
+                old->flush();
+            }
+            reader_done = true;
+        });
+
+    b->start();
+    ndsp_test::pushSamples<complex_t>(*in, data);
+    bool ok = ndsp_test::waitUntil([&]() { return reader_done.load(); });
+    if (!ok)
+        old->stopReader();
+    reader.join();
+    REQUIRE(ok);
+
+    ndsp_test::pushTerminator(*in);
+    REQUIRE(ndsp_test::stopBlock(b));
+    CHECK(sizes == std::vector<int>{100, 100, 100, 50});
+    REQUIRE(got.size() == data.size());
+    for (size_t i = 0; i < data.size(); i++)
+        REQUIRE(ndsp_test::sameBits(got[i], data[i]));
+}
+
+// A stopped legacy writer ends the chunk loop instead of spinning on swap()
+TEST_CASE("ndsp New2OldBlock stops chunking once the legacy writer is stopped", "[dsp][legacy][new2old]")
+{
+    auto b = std::make_shared<New2OldBlock<float>>();
+    b->old_stream = std::make_shared<dsp::stream<float>>(10);
+    b->old_stream->stopWriter();
+    auto in = std::make_shared<DSPStream>(4);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, in}, 0);
+    b->start();
+    auto data = ndsp_test::randomFloats(1000, 74);
+    ndsp_test::pushSamples<float>(*in, data);
+    ndsp_test::pushTerminator(*in);
+    REQUIRE(ndsp_test::stopBlock(b));
+}
+
 TEST_CASE("ndsp New2OldBlock ids and config", "[dsp][legacy][new2old]")
 {
     CHECK(New2OldBlock<complex_t>().d_id == "new2old_c");

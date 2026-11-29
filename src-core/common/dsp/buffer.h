@@ -30,7 +30,7 @@ namespace dsp
     class stream
     {
     public:
-        stream(int stream_size = STREAM_BUFFER_SIZE)
+        stream(int stream_size = STREAM_BUFFER_SIZE) : buffer_size(stream_size)
         {
             writeBuf = create_volk_buffer<T>(stream_size);
             readBuf = create_volk_buffer<T>(stream_size);
@@ -157,12 +157,16 @@ namespace dsp
         }
 
         int getDataSize() { return dataSize; }
+        // Number of samples writeBuf and readBuf can hold
+        int getBufferSize() const { return buffer_size; }
         bool getReady() { return dataReady; }
 
         T *writeBuf;
         T *readBuf;
 
     private:
+        const int buffer_size;
+
         std::mutex swapMtx;
         std::condition_variable swapCV;
         bool canSwap = true;

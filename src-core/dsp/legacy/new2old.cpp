@@ -1,5 +1,6 @@
 #include "new2old.h"
 #include "dsp/block_helpers.h"
+#include <algorithm>
 #include <cstring>
 
 namespace satdump
@@ -29,8 +30,17 @@ namespace satdump
                 return true;
             }
 
-            memcpy(old_stream->writeBuf, iblk.getSamples<T>(), iblk.size * sizeof(T));
-            old_stream->swap(iblk.size);
+            // The legacy stream buffers only hold getBufferSize() samples, larger
+            // input buffers are forwarded in several chunks
+            const uint32_t max_chunk = old_stream->getBufferSize();
+            for (uint32_t off = 0; off < iblk.size;)
+            {
+                uint32_t n = std::min<uint32_t>(iblk.size - off, max_chunk);
+                memcpy(old_stream->writeBuf, iblk.getSamples<T>() + off, n * sizeof(T));
+                if (!old_stream->swap(n))
+                    break;
+                off += n;
+            }
 
             inputs[0].fifo->free(iblk);
 
