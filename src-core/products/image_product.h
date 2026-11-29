@@ -56,7 +56,10 @@ namespace satdump
              * @brief Struct holding both the image
              * and some metadata
              *
-             * @param abs_index Absolute image index, for calibration, etc. -2 means no calibration possible on this channel
+             * @param abs_index Absolute image index, used to look up the channel for calibration, projection, etc.
+             * Should be >= 0 and unique within the product. Do not use -1: get_proj_cfg(-1) returns the global
+             * projection config, without this channel's size and transform. Channels without calibration are
+             * handled by their calibrator (e.g. an index it does not know), not by a special index value
              * @param filename Filename & path of the image. Relative to the product file
              * @param channel_name Name of the channel, this is usually just a number but can be a string
              * @param image The image itself
