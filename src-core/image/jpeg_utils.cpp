@@ -1,4 +1,5 @@
 #include "jpeg_utils.h"
+#include "logger.h"
 #include <csetjmp>
 #include <cstdio>
 #include <cstring>
@@ -18,13 +19,28 @@ namespace satdump
         {
             struct jpeg_error_mgr pub;
             jmp_buf setjmp_buffer;
+            char message[JMSG_LENGTH_MAX] = {0}; // Of the fatal error
         };
 
         // libjpeg requires error_exit not to return: a fatal error leaves the
         // decoder in an invalid state. So it always jumps back to
-        // decode_jpeg, even when errors are ignored. Recoverable problems are
-        // warnings (emit_message), which libjpeg handles by itself
-        static void libjpeg_error_func(j_common_ptr cinfo) { longjmp(((jpeg_error_struct *)cinfo->err)->setjmp_buffer, 1); }
+        // decode_jpeg, even when errors are ignored, after keeping the message
+        // to log it
+        static void libjpeg_error_func(j_common_ptr cinfo)
+        {
+            jpeg_error_struct *err = (jpeg_error_struct *)cinfo->err;
+            (*cinfo->err->format_message)(cinfo, err->message);
+            longjmp(err->setjmp_buffer, 1);
+        }
+
+        // Recoverable problems are warnings, such as corrupt or missing data
+        // that libjpeg replaces. They go to the debug log instead of stderr
+        static void libjpeg_output_message(j_common_ptr cinfo)
+        {
+            char message[JMSG_LENGTH_MAX];
+            (*cinfo->err->format_message)(cinfo, message);
+            logger->debug("libjpeg: %s", message);
+        }
 
         // What decode_jpeg produced. Kept out of the function calling setjmp,
         // as its local variables modified after setjmp are indeterminate after
@@ -36,13 +52,14 @@ namespace satdump
             JDIMENSION width = 0;
             JDIMENSION height = 0;
             int precision = 0;
-            bool started = false; // Set once the output size is known and samples allocated
+            JDIMENSION decoded_lines = 0; // Lines of samples holding decoded data
         };
 
-        // Reads all scanlines with the libjpeg API of the right sample size
-        // (jpeg_read_scanlines, jpeg12_read_scanlines or jpeg16_read_scanlines).
-        // The line buffer is kept in the state, as a fatal error longjmps over
-        // this function and would skip the destructor of a local one
+        // Reads all scanlines of an output pass with the libjpeg API of the
+        // right sample size (jpeg_read_scanlines, jpeg12_read_scanlines or
+        // jpeg16_read_scanlines). The line buffer is kept in the state, as a
+        // fatal error longjmps over this function and would skip the
+        // destructor of a local one
         template <typename T, typename F>
         static void read_jpeg_samples(jpeg_decompress_struct &cinfo, jpeg_decode_state &st, F read_scanlines)
         {
@@ -55,12 +72,29 @@ namespace satdump
                     break;
                 for (JDIMENSION x = 0; x < cinfo.output_width; x++)
                     st.samples[(size_t)y * cinfo.output_width + x] = (uint16_t)buffer_array[0][x];
+                if (y + 1 > st.decoded_lines)
+                    st.decoded_lines = y + 1;
             }
         }
 
+        static void read_jpeg_output_pass(jpeg_decompress_struct &cinfo, jpeg_decode_state &st)
+        {
+            // libjpeg-turbo has one API per sample size, which must match the
+            // data precision (lossless JPEGs can have 2 to 16 bits, lossy ones
+            // 8 or 12)
+            if (st.precision <= 8)
+                read_jpeg_samples<JSAMPLE>(cinfo, st, jpeg_read_scanlines);
+            else if (st.precision <= 12)
+                read_jpeg_samples<J12SAMPLE>(cinfo, st, jpeg12_read_scanlines);
+            else
+                read_jpeg_samples<J16SAMPLE>(cinfo, st, jpeg16_read_scanlines);
+        }
+
         // Decodes into st, returns false on a fatal libjpeg error. st then
-        // holds the lines decoded before the error if started is set
-        static bool decode_jpeg(jpeg_decompress_struct &cinfo, jpeg_error_struct &jerr, uint8_t *data, int length, jpeg_decode_state &st)
+        // holds what was decoded before the error, in decoded_lines lines.
+        // With progressive, decodes the image after each scan, so a fatal
+        // error in a later scan keeps the image of the previous ones
+        static bool decode_jpeg(jpeg_decompress_struct &cinfo, jpeg_error_struct &jerr, uint8_t *data, int length, bool progressive, jpeg_decode_state &st)
         {
             if (setjmp(jerr.setjmp_buffer))
                 return false;
@@ -71,6 +105,7 @@ namespace satdump
             jpeg_mem_src(&cinfo, data, length);
             jpeg_read_header(&cinfo, FALSE);
             cinfo.out_color_space = JCS_GRAYSCALE; // A single channel is returned, convert colour images
+            cinfo.buffered_image = progressive && cinfo.progressive_mode;
             jpeg_start_decompress(&cinfo);
 
             // Init output buffer
@@ -79,26 +114,67 @@ namespace satdump
             st.height = cinfo.output_height;
             st.samples.resize((size_t)cinfo.output_width * cinfo.output_height);
             st.line.resize(cinfo.output_width);
-            st.started = true;
 
-            // Decompress. libjpeg-turbo has one API per sample size, which
-            // must match the data precision (lossless JPEGs can have 2 to 16
-            // bits, lossy ones 8 or 12)
-            if (st.precision <= 8)
-                read_jpeg_samples<JSAMPLE>(cinfo, st, jpeg_read_scanlines);
-            else if (st.precision <= 12)
-                read_jpeg_samples<J12SAMPLE>(cinfo, st, jpeg12_read_scanlines);
+            if (!cinfo.buffered_image)
+            {
+                read_jpeg_output_pass(cinfo, st);
+            }
             else
-                read_jpeg_samples<J16SAMPLE>(cinfo, st, jpeg16_read_scanlines);
+            {
+                // One output pass per scan. The data is all in memory, so
+                // libjpeg never suspends
+                while (true)
+                {
+                    int ret;
+                    do
+                        ret = jpeg_consume_input(&cinfo);
+                    while (ret != JPEG_SCAN_COMPLETED && ret != JPEG_REACHED_EOI && ret != JPEG_SUSPENDED);
+                    bool last = jpeg_input_complete(&cinfo) || ret == JPEG_SUSPENDED;
+
+                    jpeg_start_output(&cinfo, cinfo.input_scan_number);
+                    read_jpeg_output_pass(cinfo, st);
+                    if (last)
+                        break;
+                    jpeg_finish_output(&cinfo); // Reads up to the next scan
+                    if (jpeg_input_complete(&cinfo))
+                        break;
+                }
+            }
 
             // jpeg_finish_decompress is not called, as it would read (and
             // possibly fail on) whatever follows the image
             return true;
         }
 
+        // Some received JPEGs have bytes before their SOI marker, or a
+        // repeated one. Returns the offset of the last SOI of the first
+        // series, or 0 if there is no SOI followed by another marker
+        static int find_jpeg_start(const uint8_t *data, int length)
+        {
+            for (int i = 0; i + 2 < length; i++)
+            {
+                if (data[i] == 0xFF && data[i + 1] == 0xD8 && data[i + 2] == 0xFF)
+                {
+                    while (i + 4 < length && data[i + 2] == 0xFF && data[i + 3] == 0xD8 && data[i + 4] == 0xFF)
+                        i += 2;
+                    return i;
+                }
+            }
+            return 0;
+        }
+
         Image decompress_jpeg_samples(uint8_t *data, int length, bool ignore_errors, int &precision)
         {
             precision = 0;
+
+            if (ignore_errors)
+            {
+                int start = find_jpeg_start(data, length);
+                if (start > 0)
+                    logger->debug("Skipping %d bytes before the JPEG SOI marker", start);
+                data += start;
+                length -= start;
+            }
 
             // Huge thanks to https://gist.github.com/PhirePhly/3080633
             jpeg_error_struct jerr;
@@ -106,14 +182,28 @@ namespace satdump
             memset(&cinfo, 0, sizeof(cinfo));
             cinfo.err = jpeg_std_error(&jerr.pub);
             jerr.pub.error_exit = libjpeg_error_func;
+            jerr.pub.output_message = libjpeg_output_message;
 
             jpeg_decode_state st;
-            bool ok = decode_jpeg(cinfo, jerr, data, length, st);
+            bool ok = decode_jpeg(cinfo, jerr, data, length, ignore_errors, st);
             jpeg_destroy_decompress(&cinfo);
 
-            // On a fatal error, keep what was decoded if errors are ignored
-            if (!ok && !(ignore_errors && st.started))
-                return Image();
+            if (!ok)
+            {
+                // Keep what was decoded if errors are ignored
+                if (ignore_errors && st.decoded_lines > 0)
+                {
+                    logger->warn("Error decompressing JPEG, keeping the image decoded before it: %s", jerr.message);
+                }
+                else
+                {
+                    if (ignore_errors)
+                        logger->warn("Could not decompress JPEG: %s", jerr.message);
+                    else
+                        logger->debug("Could not decompress JPEG: %s", jerr.message);
+                    return Image();
+                }
+            }
 
             // Init SatDump image
             Image img(16, st.width, st.height, 1);

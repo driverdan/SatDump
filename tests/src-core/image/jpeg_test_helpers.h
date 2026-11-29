@@ -26,9 +26,11 @@ namespace jpeg_test
 
     // Encodes samples of the given precision (8 or 12 for lossy, 2 to 16 for
     // lossless), grayscale or RGB (interleaved) if components is 3, with
-    // arithmetic instead of Huffman coding if arithmetic is set.
+    // arithmetic instead of Huffman coding if arithmetic is set, and as a
+    // progressive JPEG if progressive is set (lossy only).
     // Returns an empty vector if encoding failed.
-    inline std::vector<uint8_t> encodeJpeg(const std::vector<int> &samples, int w, int h, int precision, bool lossless, int components = 1, bool arithmetic = false)
+    inline std::vector<uint8_t> encodeJpeg(const std::vector<int> &samples, int w, int h, int precision, bool lossless, int components = 1, bool arithmetic = false,
+                                           bool progressive = false)
     {
         image_test::TempDir dir;
         std::string path = dir.file("enc.jpg");
@@ -60,6 +62,8 @@ namespace jpeg_test
         else
             jpeg_set_quality(&cinfo, 95, TRUE);
         cinfo.arith_code = arithmetic;
+        if (progressive)
+            jpeg_simple_progression(&cinfo);
         jpeg_start_compress(&cinfo, TRUE);
 
         // Each precision range has its own sample type and write function

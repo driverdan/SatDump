@@ -48,7 +48,9 @@ namespace satdump
                 {
                     logger->info("Decompressing JPEG...");
                     image::Image img = image::decompress_jpeg(&file.lrit_data[primary_header.total_header_length], file.lrit_data.size() - primary_header.total_header_length, true);
-                    if (img.depth() != 8)
+                    if (img.size() == 0)
+                        logger->error("Could not decompress the JPEG image of %s, its image data is discarded", file.filename.c_str());
+                    else if (img.depth() != 8)
                         logger->error("ELEKTRO xRIT JPEG Depth should be 8!");
 
                     file.lrit_data.erase(file.lrit_data.begin() + primary_header.total_header_length, file.lrit_data.end());
