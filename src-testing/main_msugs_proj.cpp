@@ -162,8 +162,6 @@ int main(int argc, char *argv[])
 
 #if 0
     image::Image img2;
-    // image::load_img(img2, "/home/alan/Downloads/SatDump_NEWPRODS/250104_1015/250104_1015_3.jpg");
-    // image::load_img(img2, "/home/alan/Downloads/SatDump_NEWPRODS/2nd_electro/250104_1600/250104_1600_3.jpg");
     image::load_img(img2, "/home/alan/Downloads/SatDump_NEWPRODS/3rd_electro/250104_1300/250104_1300_3.jpg");
     img2 = img2.to16bits();
     img2.resize_bilinear(img.width(), img.height());

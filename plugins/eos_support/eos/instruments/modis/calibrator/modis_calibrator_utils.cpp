@@ -24,8 +24,6 @@ namespace eos
                     raw_coeffs_emmissive = loadCborFile(resources::getResourcePath("calibration/modis_emissive_table_terra.cbor"));
 
                 Coefficients_Emissive *Sat_CoeffsE = new Coefficients_Emissive(raw_coeffs_emmissive);
-                //  logger->trace("Loading reflective!");
-                //  Sat_CoeffsR = loadCborFile("/home/alan/Documents/SatDump_ReWork/build/reflective_table_aqua.cbor");
 
                 logger->trace("Calculate RVS/RSB!");
                 calculate_rvs_correction(*Sat_CoeffsE, cvars);
