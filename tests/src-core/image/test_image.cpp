@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cstring>
+#include <utility>
 
 using satdump::image::Image;
 
@@ -94,14 +95,69 @@ TEST_CASE("image::Image copy constructor and assignment make deep copies", "[ima
     CHECK(c.raw_data() != a.raw_data());
 }
 
-// Bug: image.cpp:30: operator= only copies when the source has data, so assigning a
-// null image leaves the destination's old buffer in place instead of emptying it.
-TEST_CASE("image::Image assigning a null image empties the destination", "[image][image_class][!shouldfail]")
+TEST_CASE("image::Image assigning a null image empties the destination", "[image][image_class]")
 {
-    Image a(8, 4, 4, 1);
-    a = Image();
+    Image a = image_test::makePattern(16, 4, 4, 3);
+    const Image null_img;
+    a = null_img;
+    CHECK(a.raw_data() == nullptr);
     CHECK(a.size() == 0);
     CHECK(a.width() == 0);
+    CHECK(a.height() == 0);
+    CHECK(a.channels() == 0);
+    CHECK(a.depth() == 0);
+    CHECK(a.maxval() == 0);
+    CHECK(a.typesize() == 0);
+
+    // Also from a temporary, as in img = decompress_jpeg(bad_data)
+    Image b(8, 4, 4, 1);
+    b = Image();
+    CHECK(b.raw_data() == nullptr);
+    CHECK(b.size() == 0);
+
+    // And from an image that was cleared
+    Image c(8, 4, 4, 1);
+    Image cleared(8, 2, 2, 1);
+    cleared.clear();
+    c = cleared;
+    CHECK(c.raw_data() == nullptr);
+    CHECK(c.size() == 0);
+
+    // The emptied image can be used again
+    a = image_test::makePattern(8, 2, 2, 1);
+    CHECK(a.size() == 4);
+}
+
+TEST_CASE("image::Image copy constructing a null image gives a null image", "[image][image_class]")
+{
+    Image null_img;
+    Image copy(null_img);
+    CHECK(copy.raw_data() == nullptr);
+    CHECK(copy.size() == 0);
+    CHECK(copy.depth() == 0);
+    CHECK(copy.maxval() == 0);
+    CHECK(copy.typesize() == 0);
+}
+
+TEST_CASE("image::Image self-assignment keeps the image", "[image][image_class]")
+{
+    Image a = image_test::makePattern(16, 4, 3, 3);
+    satdump::image::set_metadata(a, {{"v", 1}});
+    Image orig = a;
+    Image &ref = a; // Avoids a self-assignment warning
+    a = ref;
+    REQUIRE(image_test::samePixels(a, orig));
+    CHECK(satdump::image::get_metadata(a)["v"] == 1);
+}
+
+TEST_CASE("image::Image move assignment empties the destination for a null source", "[image][image_class]")
+{
+    // Image has no move operations, so this goes through operator=(const Image &)
+    Image a = image_test::makePattern(8, 4, 4, 1);
+    Image null_img;
+    a = std::move(null_img);
+    CHECK(a.raw_data() == nullptr);
+    CHECK(a.size() == 0);
 }
 
 TEST_CASE("image::Image clear resets everything", "[image][image_class]")
