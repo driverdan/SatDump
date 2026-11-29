@@ -97,7 +97,9 @@ namespace satdump
      *
      * Requests in progress, on any thread, fail within about a second,
      * and any later request fails at once, until this is called again
-     * with false (which is only meant for tests).
+     * with false (which is only meant for tests). exitSatDump() calls it,
+     * and nothing undoes that: the abort is meant to last until the
+     * program exits. Direct libcurl calls elsewhere are not covered (#521).
      *
      * @param abort true to abort requests, false to allow them again
      */
