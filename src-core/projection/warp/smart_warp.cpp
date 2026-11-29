@@ -376,7 +376,12 @@ namespace satdump
                     int height = std::min<int>(result.output_image.height(), y2 + result2.output_image.height()) - y2;
 
                     // Only 4-channel images have an alpha channel. Without one, a pixel the
-                    // segment warp did not cover is 0 in every channel.
+                    // segment warp did not cover is 0 in every channel, so a pixel counts as
+                    // covered if any channel is non-zero. Limitation: a black pixel (0 in every
+                    // channel) that the segment did cover looks uncovered, so it does not
+                    // overwrite an earlier segment's pixel at the same place. A real fix needs
+                    // a coverage mask from ImageWarper. With output_rgba (as the reprojector
+                    // uses) the warp sets alpha on every sampled pixel, so this does not apply.
                     const int nch = result2.output_image.channels();
                     const bool has_alpha = nch == 4;
 
