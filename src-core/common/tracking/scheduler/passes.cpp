@@ -3,13 +3,27 @@
 #include "init.h"
 #include "libs/predict/predict.h"
 #include "logger.h"
+#include <memory>
 
 namespace satdump
 {
+    namespace
+    {
+        // Free the predict objects on every return path
+        struct ObserverDeleter
+        {
+            void operator()(predict_observer_t *obs) const { predict_destroy_observer(obs); }
+        };
+
+        struct OrbitalElementsDeleter
+        {
+            void operator()(predict_orbital_elements_t *elems) const { predict_destroy_orbital_elements(elems); }
+        };
+    } // namespace
+
     std::vector<SatellitePass> getPassesForSatellite(int norad, double initial_time, double timespan, double qth_lon, double qth_lat, double qth_alt, std::vector<SatellitePass> premade_passes)
     {
         std::vector<SatellitePass> passes;
-        predict_observer_t *observer_station = predict_create_observer("Main", qth_lat * DEG_TO_RAD, qth_lon * DEG_TO_RAD, qth_alt);
         auto tle = db_keplers->get_from_norad(norad);
         if (!tle.has_value())
         {
@@ -17,7 +31,16 @@ namespace satdump
             return passes;
         }
 
-        predict_orbital_elements_t *satellite_object_ = predict_parse_tle(tle->line1.c_str(), tle->line2.c_str());
+        std::unique_ptr<predict_observer_t, ObserverDeleter> observer_owner(predict_create_observer("Main", qth_lat * DEG_TO_RAD, qth_lon * DEG_TO_RAD, qth_alt));
+        std::unique_ptr<predict_orbital_elements_t, OrbitalElementsDeleter> satellite_owner(predict_parse_tle(tle->line1.c_str(), tle->line2.c_str()));
+        if (!observer_owner || !satellite_owner)
+        {
+            logger->warn("Could not set up the orbit of NORAD #%d! Skipping pass calculation", norad);
+            return passes;
+        }
+
+        predict_observer_t *observer_station = observer_owner.get();
+        predict_orbital_elements_t *satellite_object_ = satellite_owner.get();
         double current_time = initial_time;
 
         if (predict_is_geosynchronous(satellite_object_))
@@ -98,9 +121,6 @@ namespace satdump
                 passes.push_back(pass);
             }
         }
-
-        predict_destroy_orbital_elements(satellite_object_);
-        predict_destroy_observer(observer_station);
 
         return passes;
     }
