@@ -1,4 +1,5 @@
 #include "common/mpeg_ts/fazzt_processor.h"
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cstring>
 #include <vector>
@@ -212,4 +213,47 @@ TEST_CASE("fazzt::FazztProcessor checks for expired files once every 1000 frames
     // Frame 1000 runs the expiry check again and drops the file
     proc.work(bodyFrame(2, 0, partData(0)));
     CHECK(proc.work(tailFrame(2)).empty());
+}
+
+TEST_CASE("fazzt::FazztProcessor resizes a file on a repeated head", "[common][mpeg_ts][fazzt]")
+{
+    fazzt::FazztProcessor proc(PAYLOAD);
+    const uint32_t id = 7;
+
+    SECTION("more parts grows the buffer and keeps parts already received")
+    {
+        proc.work(headFrame(id, "grow.bin", 1, 50));
+        proc.work(bodyFrame(id, 0, partData(0)));
+        proc.work(headFrame(id, "grow.bin", 4, 350));
+        // This wrote past the end of the one part buffer before the fix
+        proc.work(bodyFrame(id, 3, partData(3)));
+        auto files = proc.work(tailFrame(id));
+
+        REQUIRE(files.size() == 1);
+        CHECK(files[0].parts == 4);
+        CHECK(files[0].has_parts == std::vector<bool>{true, false, false, true});
+        REQUIRE(files[0].data.size() == 350);
+
+        std::vector<uint8_t> expected(4 * PAYLOAD, 0);
+        auto d0 = partData(0), d3 = partData(3);
+        std::copy(d0.begin(), d0.end(), expected.begin());
+        std::copy(d3.begin(), d3.end(), expected.begin() + 3 * PAYLOAD);
+        expected.resize(350);
+        CHECK(files[0].data == expected);
+    }
+
+    SECTION("fewer parts shrinks the buffer and ignores parts past the new count")
+    {
+        proc.work(headFrame(id, "shrink.bin", 3, 250));
+        proc.work(bodyFrame(id, 0, partData(0)));
+        proc.work(headFrame(id, "shrink.bin", 1, 60));
+        proc.work(bodyFrame(id, 2, partData(2))); // Past the new part count
+        auto files = proc.work(tailFrame(id));
+
+        REQUIRE(files.size() == 1);
+        CHECK(files[0].parts == 1);
+        CHECK(files[0].has_parts == std::vector<bool>{true});
+        auto d0 = partData(0);
+        CHECK(files[0].data == std::vector<uint8_t>(d0.begin(), d0.begin() + 60));
+    }
 }
