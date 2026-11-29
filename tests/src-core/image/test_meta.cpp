@@ -48,16 +48,30 @@ TEST_CASE("image::meta metadata is deep copied with the image", "[image][meta]")
     CHECK(img::has_metadata(same));
 }
 
-// Bug: image.cpp:36 / meta.cpp:9: copy_meta only copies when the source has
-// metadata, so assigning an image without metadata keeps the destination's
-// stale metadata.
-TEST_CASE("image::meta assigning an image without metadata clears it", "[image][meta][!shouldfail]")
+TEST_CASE("image::meta assigning an image without metadata clears it", "[image][meta]")
 {
     Image a(8, 2, 2, 1);
     img::set_metadata(a, {{"stale", true}});
     Image b(8, 2, 2, 1);
     a = b;
     CHECK_FALSE(img::has_metadata(a));
+
+    // Same for a null image
+    img::set_metadata(a, {{"stale", true}});
+    a = Image();
+    CHECK_FALSE(img::has_metadata(a));
+}
+
+TEST_CASE("image::meta assigning replaces existing metadata", "[image][meta]")
+{
+    Image a(8, 2, 2, 1);
+    img::set_metadata(a, {{"old", true}});
+    Image b(8, 2, 2, 1);
+    img::set_metadata(b, {{"new", true}});
+    a = b;
+    REQUIRE(img::has_metadata(a));
+    CHECK(img::get_metadata(a) == nlohmann::json({{"new", true}}));
+    CHECK(a.metadata_obj != b.metadata_obj);
 }
 
 TEST_CASE("image::meta projection config helpers", "[image][meta]")

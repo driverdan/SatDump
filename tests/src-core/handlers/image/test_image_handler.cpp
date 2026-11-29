@@ -1,8 +1,11 @@
+#include "db/db_handler.h"
 #include "handlers/image/image_handler.h"
+#include "handlers/vector/shapefile_handler.h"
 #include "image/meta.h"
 #include "image/processing.h"
 #include "pipeline/pipeline_test_helpers.h"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <filesystem>
 #include <fstream>
 
@@ -297,4 +300,54 @@ TEST_CASE("ImageHandler::setImage ignores invalid projection metadata", "[handle
     satdump::image::set_metadata_proj_cfg(img2, {{"type", "equirec"}, {"offset_x", -180.0}, {"offset_y", 90.0}, {"scalar_x", 1.0}, {"scalar_y", -1.0}});
     REQUIRE_NOTHROW(h.setImage(img2));
     CHECK(h.getImage().height() == 3);
+}
+
+namespace
+{
+    // ShapefileHandler persists its settings in the user database, so give it a temporary one
+    struct TempDatabase
+    {
+        TempDir dir;
+        std::shared_ptr<satdump::DBHandler> saved;
+
+        TempDatabase() : dir("handlers_img_shp_db"), saved(satdump::db)
+        {
+            satdump::db = std::make_shared<satdump::DBHandler>(dir.file("test.db"));
+            satdump::db->init();
+        }
+
+        ~TempDatabase() { satdump::db = saved; }
+    };
+} // namespace
+
+TEST_CASE("ImageHandler draws shapefile overlays on rotated images", "[handlers][image_handler]")
+{
+    const std::string coastline = std::string(SATDUMP_TEST_SOURCE_DIR) + "/resources/maps/ne_10m_coastline.shp";
+    REQUIRE(std::filesystem::exists(coastline));
+    TempDatabase db;
+
+    auto angle = GENERATE(0, 90, 180, 270);
+    INFO("angle " << angle);
+
+    // Black whole-earth equirectangular image
+    satdump::image::Image img(8, 360, 180, 1);
+    satdump::image::set_metadata_proj_cfg(img, {{"type", "equirec"}, {"offset_x", -180.0}, {"offset_y", 90.0}, {"scalar_x", 1.0}, {"scalar_y", -1.0}});
+
+    ImageHandler h(img);
+    h.addSubHandler(std::make_shared<satdump::handlers::ShapefileHandler>(coastline));
+    h.setConfig({{"rotate180", angle}}); // setConfig reads the rotation from "rotate180"
+    h.process();
+
+    auto &cur = h.getImage();
+    REQUIRE(cur.channels() >= 3);
+    CHECK(cur.width() == ((angle == 90 || angle == 270) ? 180 : 360));
+    CHECK(satdump::image::has_metadata_proj_cfg(cur));
+
+    // The coastline is drawn in green
+    size_t drawn = 0;
+    for (size_t y = 0; y < cur.height(); y++)
+        for (size_t x = 0; x < cur.width(); x++)
+            if (cur.get(1, x, y) > 0)
+                drawn++;
+    CHECK(drawn > 1000);
 }

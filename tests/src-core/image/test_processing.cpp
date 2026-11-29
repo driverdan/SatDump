@@ -1,5 +1,6 @@
 #include "image/image.h"
 #include "image/image_test_helpers.h"
+#include "image/meta.h"
 #include "image/processing.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -309,4 +310,26 @@ TEST_CASE("image::simple_despeckle leaves a uniform image unchanged", "[image][p
     img::simple_despeckle(im, 10);
     for (size_t i = 0; i < im.size(); i++)
         CHECK(im.get(i) == 100);
+}
+
+TEST_CASE("image::rotate keeps the metadata", "[image][processing]")
+{
+    auto angle = GENERATE(0, 90, 180, 270);
+    INFO("angle " << angle);
+
+    Image im = image_test::makePattern(8, 4, 3, 1);
+    img::set_metadata(im, {{"proj_cfg", {{"type", "equirec"}}}, {"other", 1}});
+    img::rotate(im, angle);
+
+    CHECK(im.width() == ((angle == 90 || angle == 270) ? 3 : 4));
+    REQUIRE(img::has_metadata(im));
+    CHECK(img::get_metadata(im) == nlohmann::json({{"proj_cfg", {{"type", "equirec"}}}, {"other", 1}}));
+}
+
+TEST_CASE("image::rotate leaves an image without metadata without it", "[image][processing]")
+{
+    auto angle = GENERATE(90, 270);
+    Image im = image_test::makePattern(8, 4, 3, 1);
+    img::rotate(im, angle);
+    CHECK_FALSE(img::has_metadata(im));
 }

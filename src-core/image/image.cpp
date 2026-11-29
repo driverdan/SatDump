@@ -19,19 +19,30 @@ namespace satdump
 
         Image::Image(const Image &img)
         {
-            // Copy contents of the image over
-            init(img.d_depth, img.d_width, img.d_height, img.d_channels);
-            memcpy(d_data, img.d_data, img.data_size * img.type_size);
+            // Copy contents of the image over. A null image stays null
+            if (img.d_data != nullptr)
+            {
+                init(img.d_depth, img.d_width, img.d_height, img.d_channels);
+                memcpy(d_data, img.d_data, img.data_size * img.type_size);
+            }
             copy_meta(img);
         }
 
         Image &Image::operator=(const Image &img)
         {
+            if (this == &img)
+                return *this;
+
             if (img.d_data != nullptr)
             {
                 // Copy contents of the image over
                 init(img.d_depth, img.d_width, img.d_height, img.d_channels);
                 memcpy(d_data, img.d_data, img.data_size * img.type_size);
+            }
+            else
+            {
+                // Assigning a null image empties this one
+                clear();
             }
             copy_meta(img);
             return *this;

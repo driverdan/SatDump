@@ -6,6 +6,10 @@ namespace satdump
     {
         void Image::copy_meta(const Image &img)
         {
+            // Drop our own metadata first, so it is not leaked or kept when the source has none
+            free_metadata(*this);
+            metadata_obj = nullptr;
+
             if (img.metadata_obj != nullptr)
             {
                 set_metadata(*this, get_metadata(img));
@@ -16,7 +20,9 @@ namespace satdump
 
         void set_metadata(Image &img, nlohmann::json metadata)
         {
-            img.metadata_obj = (nlohmann::json *)new nlohmann::json();
+            // Reuse the existing object if there is one, rather than leaking it
+            if (img.metadata_obj == nullptr)
+                img.metadata_obj = (nlohmann::json *)new nlohmann::json();
             *((nlohmann::json *)img.metadata_obj) = metadata;
         }
 
