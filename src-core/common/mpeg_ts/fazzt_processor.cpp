@@ -64,12 +64,12 @@ namespace fazzt
                         files_in_progress.insert({id, file});
                 }
             }
-            else if (pkt_type == 0x01 && file_exists) // Body
+            else if (pkt_type == 0x01 && file_exists && fazzt_frame.size() >= 16) // Body, 16 byte header
             {
                 uint16_t part = fazzt_frame[9] << 8 | fazzt_frame[8];
                 if (part < files_in_progress[id].parts)
                 {
-                    memcpy(&files_in_progress[id].data[part * PAYLOAD_SIZE], &fazzt_frame[16], std::min<int>(PAYLOAD_SIZE, fazzt_frame.size() - 16));
+                    memcpy(&files_in_progress[id].data[part * PAYLOAD_SIZE], fazzt_frame.data() + 16, std::min<int>(PAYLOAD_SIZE, fazzt_frame.size() - 16));
                     files_in_progress[id].has_parts[part] = true;
                     files_in_progress[id].last_pkt_time = time(0);
                 }
