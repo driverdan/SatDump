@@ -122,3 +122,55 @@ TEST_CASE("image::decompress_jpeg_samples keeps the samples and reports the prec
     CHECK(got_precision == 0);
     CHECK(bad.size() == 0);
 }
+
+TEST_CASE("image::decompress_jpeg survives corrupted data when ignoring errors", "[image][jpeg_utils]")
+{
+    // The error handler used to return from fatal libjpeg errors when
+    // ignoring errors, and decoding then crashed on the invalid state (#501)
+    // Lossy with Huffman or arithmetic coding, or lossless (which libjpeg
+    // only encodes with Huffman coding)
+    auto mode = GENERATE(0, 1, 2);
+    bool lossless = mode == 2;
+    bool arithmetic = mode == 1;
+    INFO("lossless " << lossless << ", arithmetic " << arithmetic);
+    const int w = 48, h = 32;
+    auto samples = makeSamples(w, h, 8);
+    auto data = encodeJpeg(samples, w, h, 8, lossless, 1, arithmetic);
+    REQUIRE(!data.empty());
+
+    // Deterministic mutations, a few random bytes changed per try
+    uint32_t rng = 12345;
+    auto next = [&rng]()
+    {
+        rng = rng * 1664525u + 1013904223u;
+        return rng >> 8;
+    };
+    for (int t = 0; t < 2000; t++)
+    {
+        std::vector<uint8_t> mutated = data;
+        int changes = 1 + next() % 4;
+        for (int c = 0; c < changes; c++)
+            mutated[next() % mutated.size()] = next() & 0xFF;
+
+        Image out = satdump::image::decompress_jpeg(mutated.data(), mutated.size(), true);
+        if (out.size() != 0)
+        {
+            CHECK(out.depth() == 8);
+            CHECK(out.channels() == 1);
+            CHECK(out.size() == out.width() * out.height());
+        }
+    }
+}
+
+TEST_CASE("image::decompress_jpeg returns an empty image on invalid data when ignoring errors", "[image][jpeg_utils]")
+{
+    // Nothing can be decoded, the error is fatal before any output
+    std::vector<uint8_t> junk = {0x10, 0x20, 0x30, 0x40};
+    Image out = satdump::image::decompress_jpeg(junk.data(), junk.size(), true);
+    CHECK(out.size() == 0);
+
+    int precision = -1;
+    Image samples = satdump::image::decompress_jpeg_samples(junk.data(), junk.size(), true, precision);
+    CHECK(samples.size() == 0);
+    CHECK(precision == 0);
+}

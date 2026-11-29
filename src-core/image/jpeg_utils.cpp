@@ -20,49 +20,50 @@ namespace satdump
             jmp_buf setjmp_buffer;
         };
 
+        // libjpeg requires error_exit not to return: a fatal error leaves the
+        // decoder in an invalid state. So it always jumps back to
+        // decode_jpeg, even when errors are ignored. Recoverable problems are
+        // warnings (emit_message), which libjpeg handles by itself
         static void libjpeg_error_func(j_common_ptr cinfo) { longjmp(((jpeg_error_struct *)cinfo->err)->setjmp_buffer, 1); }
 
-        static void libjpeg_error_func_ignore(j_common_ptr /*cinfo*/)
+        // What decode_jpeg produced. Kept out of the function calling setjmp,
+        // as its local variables modified after setjmp are indeterminate after
+        // the longjmp
+        struct jpeg_decode_state
         {
-            // longjmp(((jpeg_error_struct *)cinfo->err)->setjmp_buffer, 1);
-        }
+            std::vector<uint16_t> samples;
+            std::vector<uint16_t> line; // Large enough for a line of any sample type
+            JDIMENSION width = 0;
+            JDIMENSION height = 0;
+            int precision = 0;
+            bool started = false; // Set once the output size is known and samples allocated
+        };
 
         // Reads all scanlines with the libjpeg API of the right sample size
-        // (jpeg_read_scanlines, jpeg12_read_scanlines or jpeg16_read_scanlines)
+        // (jpeg_read_scanlines, jpeg12_read_scanlines or jpeg16_read_scanlines).
+        // The line buffer is kept in the state, as a fatal error longjmps over
+        // this function and would skip the destructor of a local one
         template <typename T, typename F>
-        static void read_jpeg_samples(jpeg_decompress_struct &cinfo, std::vector<uint16_t> &samples, F read_scanlines)
+        static void read_jpeg_samples(jpeg_decompress_struct &cinfo, jpeg_decode_state &st, F read_scanlines)
         {
-            std::vector<T> line(cinfo.output_width);
+            static_assert(sizeof(T) <= sizeof(uint16_t), "the line buffer must hold a line of samples");
             while (cinfo.output_scanline < cinfo.output_height)
             {
-                T *buffer_array[1] = {line.data()};
+                T *buffer_array[1] = {reinterpret_cast<T *>(st.line.data())};
                 JDIMENSION y = cinfo.output_scanline;
                 if (read_scanlines(&cinfo, buffer_array, 1) != 1)
                     break;
                 for (JDIMENSION x = 0; x < cinfo.output_width; x++)
-                    samples[y * cinfo.output_width + x] = (uint16_t)line[x];
+                    st.samples[(size_t)y * cinfo.output_width + x] = (uint16_t)buffer_array[0][x];
             }
         }
 
-        Image decompress_jpeg_samples(uint8_t *data, int length, bool ignore_errors, int &precision)
+        // Decodes into st, returns false on a fatal libjpeg error. st then
+        // holds the lines decoded before the error if started is set
+        static bool decode_jpeg(jpeg_decompress_struct &cinfo, jpeg_error_struct &jerr, uint8_t *data, int length, jpeg_decode_state &st)
         {
-            precision = 0;
-            std::vector<uint16_t> samples;
-
-            // Huge thanks to https://gist.github.com/PhirePhly/3080633
-            jpeg_error_struct jerr;
-            jpeg_decompress_struct cinfo;
-            memset(&cinfo, 0, sizeof(cinfo));
-
-            // Init
-            cinfo.err = jpeg_std_error(&jerr.pub);
-            jerr.pub.error_exit = ignore_errors ? libjpeg_error_func_ignore : libjpeg_error_func;
-
             if (setjmp(jerr.setjmp_buffer))
-            {
-                jpeg_destroy_decompress(&cinfo);
-                return Image();
-            }
+                return false;
 
             jpeg_create_decompress(&cinfo);
 
@@ -73,31 +74,55 @@ namespace satdump
             jpeg_start_decompress(&cinfo);
 
             // Init output buffer
-            int data_precision = cinfo.data_precision;
-            samples.resize((size_t)cinfo.output_width * cinfo.output_height);
+            st.precision = cinfo.data_precision;
+            st.width = cinfo.output_width;
+            st.height = cinfo.output_height;
+            st.samples.resize((size_t)cinfo.output_width * cinfo.output_height);
+            st.line.resize(cinfo.output_width);
+            st.started = true;
 
             // Decompress. libjpeg-turbo has one API per sample size, which
             // must match the data precision (lossless JPEGs can have 2 to 16
             // bits, lossy ones 8 or 12)
-            if (data_precision <= 8)
-                read_jpeg_samples<JSAMPLE>(cinfo, samples, jpeg_read_scanlines);
-            else if (data_precision <= 12)
-                read_jpeg_samples<J12SAMPLE>(cinfo, samples, jpeg12_read_scanlines);
+            if (st.precision <= 8)
+                read_jpeg_samples<JSAMPLE>(cinfo, st, jpeg_read_scanlines);
+            else if (st.precision <= 12)
+                read_jpeg_samples<J12SAMPLE>(cinfo, st, jpeg12_read_scanlines);
             else
-                read_jpeg_samples<J16SAMPLE>(cinfo, samples, jpeg16_read_scanlines);
+                read_jpeg_samples<J16SAMPLE>(cinfo, st, jpeg16_read_scanlines);
 
-            // Cleanup
-            // jpeg_finish_decompress(&cinfo);
+            // jpeg_finish_decompress is not called, as it would read (and
+            // possibly fail on) whatever follows the image
+            return true;
+        }
+
+        Image decompress_jpeg_samples(uint8_t *data, int length, bool ignore_errors, int &precision)
+        {
+            precision = 0;
+
+            // Huge thanks to https://gist.github.com/PhirePhly/3080633
+            jpeg_error_struct jerr;
+            jpeg_decompress_struct cinfo;
+            memset(&cinfo, 0, sizeof(cinfo));
+            cinfo.err = jpeg_std_error(&jerr.pub);
+            jerr.pub.error_exit = libjpeg_error_func;
+
+            jpeg_decode_state st;
+            bool ok = decode_jpeg(cinfo, jerr, data, length, st);
             jpeg_destroy_decompress(&cinfo);
 
+            // On a fatal error, keep what was decoded if errors are ignored
+            if (!ok && !(ignore_errors && st.started))
+                return Image();
+
             // Init SatDump image
-            Image img(16, cinfo.output_width, cinfo.output_height, 1);
+            Image img(16, st.width, st.height, 1);
 
             // Copy over
-            for (size_t i = 0; i < samples.size(); i++)
-                img.set(i, samples[i]);
+            for (size_t i = 0; i < st.samples.size(); i++)
+                img.set(i, st.samples[i]);
 
-            precision = data_precision;
+            precision = st.precision;
             return img;
         }
 

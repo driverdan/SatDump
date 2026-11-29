@@ -17,7 +17,9 @@ namespace satdump
          * @param data input buffer
          * @param length buffer size
          * @param ignore_errors if true, ignore some errors (needed for a
-         * few satellites sending slightly malformed but still valid JPEGs)
+         * few satellites sending slightly malformed but still valid JPEGs):
+         * on a fatal error once decoding has started, the lines decoded so
+         * far are returned (the others are 0) instead of an empty image
          * @return the image
          */
         Image decompress_jpeg12(uint8_t *data, int length, bool ignore_errors = false);
