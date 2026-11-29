@@ -15,6 +15,10 @@ namespace satdump
 
     void TaskScheduler::thread_func(std::shared_ptr<State> st)
     {
+        // Read by on_task_thread(), from within tasks. Not taken from task_thread, which
+        // start_thread() is still assigning while this thread already runs
+        st->thread_id = std::this_thread::get_id();
+
         while (st->running)
         {
             // Lock the mutex and set up
@@ -62,13 +66,22 @@ namespace satdump
             eventBus->fire_event(task_to_run->evt.get(), task_to_run->evt_name);
             task_to_run->last_run = time(NULL);
         }
+
+        // Thread ids can be reused once the thread is gone
+        st->thread_id = std::thread::id();
     }
 
     TaskScheduler::TaskScheduler() {}
 
-    void TaskScheduler::start_thread() { task_thread = std::thread(&TaskScheduler::thread_func, st); }
+    void TaskScheduler::start_thread()
+    {
+        // The thread takes the mutex before it runs a task, so a task that destroys the scheduler
+        // (and detaches task_thread) runs only once task_thread is assigned
+        std::lock_guard<std::mutex> lock(st->task_mtx);
+        task_thread = std::thread(&TaskScheduler::thread_func, st);
+    }
 
-    bool TaskScheduler::on_task_thread() const { return task_thread.joinable() && task_thread.get_id() == std::this_thread::get_id(); }
+    bool TaskScheduler::on_task_thread() const { return st->thread_id == std::this_thread::get_id(); }
 
     void TaskScheduler::stop()
     {

@@ -61,10 +61,12 @@ namespace satdump
          * @param task_mtx a mutex to protect the scheduled_tasks map from cross-thread operation.
          *        The thread holds it while it runs a task
          * @param cv a condition_variable that controls waiting for a task in the task_thread
+         * @param thread_id id of the thread, stored by the thread itself before it runs any task
          */
         struct State
         {
             std::atomic<bool> running = true;
+            std::atomic<std::thread::id> thread_id;
             bool needs_update = false;
             std::map<std::string, ScheduledTask> scheduled_tasks;
             std::mutex task_mtx;

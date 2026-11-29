@@ -13,7 +13,9 @@
 
 #ifndef _WIN32
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
+#include <iostream>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -391,6 +393,13 @@ namespace
 // process tries it, as exit() ends the test program otherwise
 TEST_CASE("TaskScheduler lets a task call exit()", "[utils][task_scheduler]")
 {
+    // The child's exit() flushes the output buffers it inherited, so write out the test output
+    // buffered so far first, or the child repeats it (breaking e.g. the JUnit reporter's XML)
+    std::cout.flush();
+    std::cerr.flush();
+    std::clog.flush();
+    std::fflush(nullptr);
+
     pid_t pid = fork();
     REQUIRE(pid >= 0);
     if (pid == 0)
