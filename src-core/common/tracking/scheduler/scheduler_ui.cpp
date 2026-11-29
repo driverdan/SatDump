@@ -474,8 +474,9 @@ namespace satdump
                 }
 
                 // The last block ends at the image height, so draw its bottom separator on the last row (#510)
+                int thsat_sep_y = std::min(thsat_ye, d_pplot_height - 1);
                 img.draw_line(0, thsat_ys, d_pplot_size - 1, thsat_ys, color_gray);
-                img.draw_line(0, std::min(thsat_ye, d_pplot_height - 1), d_pplot_size - 1, std::min(thsat_ye, d_pplot_height - 1), color_gray);
+                img.draw_line(0, thsat_sep_y, d_pplot_size - 1, thsat_sep_y, color_gray);
 
                 if (autotrack_engaged)
                 {

@@ -282,7 +282,8 @@ TEST_CASE("AutoTrackScheduler draws the schedule image inside its bounds", "[com
 }
 
 // Drawn as of 12 hours before the pass, the selected pass starts exactly on the right edge of the
-// image. Its outline used to be drawn there, one pixel outside the image (#510)
+// image. Its outline used to be drawn there, one pixel outside the image: past the end of the
+// buffer on the last row, and wrapped onto column 0 of the following row on the others (#510)
 TEST_CASE("AutoTrackScheduler leaves a pass starting after the schedule image out", "[common][tracking][scheduler]")
 {
     SchedulerEnv env;
@@ -299,11 +300,12 @@ TEST_CASE("AutoTrackScheduler leaves a pass starting after the schedule image ou
     REQUIRE(img.width() == (size_t)width);
     REQUIRE(img.height() == 20);
 
-    // Neither the pass nor its outline is drawn, only the separators
+    // Neither the pass nor its outline is drawn, only the separators, on neither edge
     for (size_t y = 14; y < img.height() - 1; y++)
         for (int c = 0; c < 3; c++)
         {
             INFO("y " << y << " channel " << c);
             CHECK(img.get(c, width - 1, y) == 0);
+            CHECK(img.get(c, 0, y) == 0);
         }
 }
