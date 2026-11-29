@@ -5,6 +5,87 @@
 #include "utils/format.h"
 #include "utils/time.h"
 
+namespace
+{
+    // A number of the status, or N/A when it is missing
+    std::string status_number(const nlohmann::json &v)
+    {
+        if (!v.is_number())
+            return "N/A";
+        return satdump::svformat("%.2f", v.get<double>());
+    }
+
+    std::string status_number(const nlohmann::json &status, const std::string &key)
+    {
+        return status.contains(key) ? status_number(status[key]) : "N/A";
+    }
+
+    std::string status_number(const nlohmann::json &status, const std::string &key, const std::string &sub)
+    {
+        return status.contains(key) && status[key].is_object() && status[key].contains(sub) ? status_number(status[key][sub]) : "N/A";
+    }
+
+    bool status_bool(const nlohmann::json &status, const std::string &key) { return status.contains(key) && status[key].is_boolean() && status[key].get<bool>(); }
+
+    std::string status_time(const nlohmann::json &status, const std::string &key, bool use_localtime)
+    {
+        if (!status.contains(key) || !status[key].is_number())
+            return "N/A";
+        return satdump::timestamp_to_string(status[key].get<double>(), use_localtime);
+    }
+} // namespace
+
+std::string autotrack_status_page(const nlohmann::json &status, const AutoTrackStatusPageInfo &info)
+{
+    std::string rot_engaged;
+    std::string rot_tracking;
+    std::string aos_in;
+    std::string los_in;
+    std::string fft;
+
+    if (status_bool(status, "rotator_engaged"))
+        rot_engaged = "<span class=\"fakeinput true\">engaged</span>";
+    else
+        rot_engaged = "<span class=\"fakeinput false\">not engaged</span>";
+
+    if (status_bool(status, "rotator_tracking"))
+        rot_tracking = "<span class=\"fakeinput true\">tracking</span>";
+    else
+        rot_tracking = "<span class=\"fakeinput false\">not tracking</span>";
+
+    std::string event_in = status.contains("next_event_in") && status["next_event_in"].is_number() ? std::to_string((int)(status["next_event_in"].get<double>())) : "N/A";
+    if (status_bool(status, "next_event_is_aos"))
+    {
+        aos_in = " (in <span class=\"fakeinput\">" + event_in + "</span> seconds)";
+        los_in = "";
+    }
+    else
+    {
+        los_in = " (in <span class=\"fakeinput\">" + event_in + "</span> seconds)";
+        aos_in = "";
+    }
+
+    std::string object_name = status.contains("object_name") && status["object_name"].is_string() ? status["object_name"].get<std::string>() : "None";
+
+    if (info.fft_enabled)
+        fft = (std::string) "<h2>FFT</h2><img src=\"fft.jpeg?r=" + std::to_string(info.cache_buster) + "\" class=\"resp-img\" height=\"600\" width=\"600\" />";
+
+    std::string schedule = (std::string) "<h2>Schedule</h2><img src=\"schedule.jpeg?r=" + std::to_string(info.cache_buster) + "\" class=\"resp-img\" height=\"80\" width=\"600\" />";
+
+    return (std::string) "<h2>Device</h2><p>Hardware: <span class=\"fakeinput\">" + info.hardware + "</span></p>" + "<p>Started: <span class=\"fakeinput\">" +
+           std::string(info.started ? "YES" : "NO") + "</span></p>" + "<p>Sample rate: <span class=\"fakeinput\">" + std::to_string(info.samplerate / 1e6) + "</span> Msps</p>" +
+           "<p>Frequency: <span class=\"fakeinput\">" + std::to_string(info.frequency / 1e6) + "</span> MHz</p>" + "<h2>Object Tracker</h2>" +
+           "<div class=\"image-div\"><img src=\"polarplot.jpeg?r=" + std::to_string(info.cache_buster) + "\" width=256 height=256/></div>" + "<p>Next AOS time: <span class=\"fakeinput\">" +
+           status_time(status, "next_aos_time", info.use_localtime) + "</span>" + aos_in + "</p>" + "<p>Next LOS time: <span class=\"fakeinput\">" +
+           status_time(status, "next_los_time", info.use_localtime) + "</span>" + los_in + "</p>" + "<p>Current object: <span class=\"fakeinput\">" + object_name + "</span></p>" +
+           "<p>Current position:<br />" + "Azimuth <span class=\"fakeinput\">" + status_number(status, "sat_current_pos", "az") + "</span> °<br />Elevation <span class=\"fakeinput\">" +
+           status_number(status, "sat_current_pos", "el") + "</span> °<br /> Range <span class=\"fakeinput\">" + status_number(status, "sat_current_range") + "</span> km</p>" +
+           "<h2>Rotator Control</h2>" + "<p>Status:" + rot_engaged + ", <span class=\"fakeinput false\">" + rot_tracking + "</span></p>" + "<p>Azimuth: requested <span class=\"fakeinput\">" +
+           status_number(status, "rot_current_req_pos", "az") + "</span> °, actual <span class=\"fakeinput\">" + status_number(status, "rot_current_pos", "az") + "</span> °</p>" +
+           "<p>Elevation: requested <span class=\"fakeinput\">" + status_number(status, "rot_current_req_pos", "el") + "</span> °, actual <span class=\"fakeinput\">" +
+           status_number(status, "rot_current_pos", "el") + "</span> °</p>" + schedule + fft;
+}
+
 void AutoTrackApp::setup_webserver()
 {
     // If requested, boot up webserver
@@ -16,35 +97,37 @@ void AutoTrackApp::setup_webserver()
         {
             nlohmann::json p;
 
-            live_pipeline_mtx.lock();
-            if (live_pipeline)
             {
-                p["live_pipeline"] = live_pipeline->getModulesStats();
+                std::lock_guard<std::mutex> lock(live_pipeline_mtx);
+                if (live_pipeline)
+                {
+                    p["live_pipeline"] = live_pipeline->getModulesStats();
+                }
             }
-            live_pipeline_mtx.unlock();
 
             p["object_tracker"] = object_tracker.getStatus();
             p["frequency"] = source_ptr->get_frequency();
 
-            vfos_mtx.lock();
-            if (vfo_list.size() > 0)
             {
-                for (auto &vfo : vfo_list)
+                std::lock_guard<std::mutex> lock(vfos_mtx);
+                if (vfo_list.size() > 0)
                 {
-                    auto &pos = p["vfos"][vfo.id];
-                    pos["frequency"] = vfo.freq;
-                    if (vfo.selected_pipeline.id != "")
+                    for (auto &vfo : vfo_list)
                     {
-                        pos["live_pipeline"] = vfo.live_pipeline->getModulesStats();
-                    }
-                    if (vfo.file_sink)
-                    {
-                        pos["recording"]["written_size"] = vfo.file_sink->get_written();
-                        pos["recording"]["written_raw_size"] = vfo.file_sink->get_written_raw();
+                        auto &pos = p["vfos"][vfo.id];
+                        pos["frequency"] = vfo.freq;
+                        if (vfo.selected_pipeline.id != "")
+                        {
+                            pos["live_pipeline"] = vfo.live_pipeline->getModulesStats();
+                        }
+                        if (vfo.file_sink)
+                        {
+                            pos["recording"]["written_size"] = vfo.file_sink->get_written();
+                            pos["recording"]["written_raw_size"] = vfo.file_sink->get_written_raw();
+                        }
                     }
                 }
             }
-            vfos_mtx.unlock();
 
             if (is_recording)
             {
@@ -90,61 +173,20 @@ void AutoTrackApp::setup_webserver()
         {
             if (uri == "/status")
             {
-                live_pipeline_mtx.lock();
-                auto status = object_tracker.getStatus();
-                std::string rot_engaged;
-                std::string rot_tracking;
-                std::string aos_in;
-                std::string los_in;
-                std::string fft;
-
-                time_t cache_buster = time(nullptr);
-
-                if (status["rotator_engaged"].get<bool>() == true)
-                    rot_engaged = "<span class=\"fakeinput true\">engaged</span>";
-                else
-                    rot_engaged = "<span class=\"fakeinput false\">not engaged</span>";
-
-                if (status["rotator_tracking"].get<bool>() == true)
-                    rot_tracking = "<span class=\"fakeinput true\">tracking</span>";
-                else
-                    rot_tracking = "<span class=\"fakeinput false\">not tracking</span>";
-
-                if (status["next_event_is_aos"].get<bool>() == true)
+                AutoTrackStatusPageInfo info;
+                nlohmann::json status;
                 {
-                    aos_in = " (in <span class=\"fakeinput\">" + std::to_string((int)(status["next_event_in"].get<double>())) + "</span> seconds)";
-                    los_in = "";
+                    std::lock_guard<std::mutex> lock(live_pipeline_mtx);
+                    status = object_tracker.getStatus();
+                    info.hardware = selected_src.name;
+                    info.started = is_started;
+                    info.samplerate = source_ptr->get_samplerate();
+                    info.frequency = source_ptr->get_frequency();
                 }
-                else
-                {
-                    los_in = " (in <span class=\"fakeinput\">" + std::to_string((int)(status["next_event_in"].get<double>())) + "</span> seconds)";
-                    aos_in = "";
-                }
-
-                if (d_parameters.contains("fft_enable") && d_parameters["fft_enable"])
-                    fft = (std::string) "<h2>FFT</h2><img src=\"fft.jpeg?r=" + std::to_string(cache_buster) + "\" class=\"resp-img\" height=\"600\" width=\"600\" />";
-
-                std::string schedule = (std::string) "<h2>Schedule</h2><img src=\"schedule.jpeg?r=" + std::to_string(cache_buster) + "\" class=\"resp-img\" height=\"80\" width=\"600\" />";
-
-                std::string page =
-                    (std::string) "<h2>Device</h2><p>Hardware: <span class=\"fakeinput\">" + selected_src.name + "</span></p>" + "<p>Started: <span class=\"fakeinput\">" +
-                    std::string(is_started ? "YES" : "NO") + "</span></p>" + "<p>Sample rate: <span class=\"fakeinput\">" + std::to_string(source_ptr->get_samplerate() / 1e6) + "</span> Msps</p>" +
-                    "<p>Frequency: <span class=\"fakeinput\">" + std::to_string(source_ptr->get_frequency() / 1e6) + "</span> MHz</p>" + "<h2>Object Tracker</h2>" +
-                    "<div class=\"image-div\"><img src=\"polarplot.jpeg?r=" + std::to_string(cache_buster) + "\" width=256 height=256/></div>" + "<p>Next AOS time: <span class=\"fakeinput\">" +
-                    satdump::timestamp_to_string(status["next_aos_time"].get<double>(), auto_scheduler.getAutoTrackCfg().use_localtime) + "</span>" + aos_in + "</p>" +
-                    "<p>Next LOS time: <span class=\"fakeinput\">" + satdump::timestamp_to_string(status["next_los_time"].get<double>(), auto_scheduler.getAutoTrackCfg().use_localtime) + "</span>" +
-                    los_in + "</p>" + "<p>Current object: <span class=\"fakeinput\">" + status["object_name"].get<std::string>() + "</span></p>" + "<p>Current position:<br />" +
-                    "Azimuth <span class=\"fakeinput\">" + satdump::svformat("%.2f", (status["sat_current_pos"]["az"].get<double>())) + "</span> °<br />Elevation <span class=\"fakeinput\">" +
-                    satdump::svformat("%.2f", (status["sat_current_pos"]["el"].get<double>())) + "</span> °<br /> Range <span class=\"fakeinput\">" +
-                    satdump::svformat("%.2f", (status["sat_current_range"].get<double>())) + "</span> km</p>" + "<h2>Rotator Control</h2>" + "<p>Status:" + rot_engaged +
-                    ", <span class=\"fakeinput false\">" + rot_tracking + "</span></p>" + "<p>Azimuth: requested <span class=\"fakeinput\">" +
-                    satdump::svformat("%.2f", (status["rot_current_req_pos"]["az"].get<double>())) + "</span> °, actual <span class=\"fakeinput\">" +
-                    satdump::svformat("%.2f", (status["rot_current_pos"]["az"].get<double>())) + "</span> °</p>" + "<p>Elevation: requested <span class=\"fakeinput\">" +
-                    satdump::svformat("%.2f", (status["rot_current_req_pos"]["el"].get<double>())) + "</span> °, actual <span class=\"fakeinput\">" +
-                    satdump::svformat("%.2f", (status["rot_current_pos"]["el"].get<double>())) + "</span> °</p>" + schedule + fft;
-
-                live_pipeline_mtx.unlock();
-                return page;
+                info.use_localtime = auto_scheduler.getAutoTrackCfg().use_localtime;
+                info.fft_enabled = d_parameters.contains("fft_enable") && d_parameters["fft_enable"];
+                info.cache_buster = time(nullptr);
+                return autotrack_status_page(status, info);
             }
             else if (uri == "/")
             {

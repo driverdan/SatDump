@@ -1,4 +1,5 @@
 #include "webserver.h"
+#include "logger.h"
 #include <vector>
 #include <mutex>
 
@@ -32,89 +33,60 @@ namespace webserver
     std::function<std::vector<uint8_t>()> handle_callback_schedule = []() -> std::vector<uint8_t>
     { return {}; };
 
-    // HTTP Handler for stats
-    void http_handle(nng_aio *aio)
+    // Replies with the body returned by get_body. The callbacks are run from nng, which is C:
+    // an exception must not unwind through it, so one is turned into a 500 reply instead.
+    template <typename F>
+    void reply(nng_aio *aio, const char *content_type, F get_body)
     {
-        request_mutex.lock();
+        std::lock_guard<std::mutex> lock(request_mutex);
 
-        std::string jsonstr = handle_callback();
+        nng_http_res *res = nullptr;
+        try
+        {
+            auto body = get_body();
+            nng_http_res_alloc(&res);
+            nng_http_res_copy_data(res, body.data(), body.size());
+            nng_http_res_set_header(res, "Content-Type", content_type);
+        }
+        catch (std::exception &e)
+        {
+            logger->error("Webserver request failed : %s", e.what());
+            nng_http_res_alloc_error(&res, NNG_HTTP_STATUS_INTERNAL_SERVER_ERROR);
+        }
+        catch (...)
+        {
+            logger->error("Webserver request failed");
+            nng_http_res_alloc_error(&res, NNG_HTTP_STATUS_INTERNAL_SERVER_ERROR);
+        }
 
-        nng_http_res *res;
-        nng_http_res_alloc(&res);
-        nng_http_res_copy_data(res, jsonstr.c_str(), jsonstr.size());
-        nng_http_res_set_header(res, "Content-Type", "application/json; charset=utf-8");
         nng_aio_set_output(aio, 0, res);
         nng_aio_finish(aio, 0);
-        request_mutex.unlock();
     }
+
+    // HTTP Handler for stats
+    void http_handle(nng_aio *aio) { reply(aio, "application/json; charset=utf-8", []() { return handle_callback(); }); }
 
     // HTTP Handler for HTML
     void http_handle_html(nng_aio *aio)
     {
-        request_mutex.lock();
-
-        std::string uri = nng_http_req_get_uri((nng_http_req *)nng_aio_get_input(aio, 0));
-
-        std::string jsonstr = handle_callback_html(uri);
-
-        nng_http_res *res;
-        nng_http_res_alloc(&res);
-        nng_http_res_copy_data(res, jsonstr.c_str(), jsonstr.size());
-        nng_http_res_set_header(res, "Content-Type", "text/html; charset=utf-8");
-        nng_aio_set_output(aio, 0, res);
-        nng_aio_finish(aio, 0);
-        request_mutex.unlock();
+        reply(aio, "text/html; charset=utf-8",
+              [aio]()
+              {
+                  std::string uri = nng_http_req_get_uri((nng_http_req *)nng_aio_get_input(aio, 0));
+                  return handle_callback_html(uri);
+              });
     }
 
     bool add_polarplot_handler = false;
 
-    // HTTP Handler for HTML
-    void http_handle_polarplot(nng_aio *aio)
-    {
-        request_mutex.lock();
+    // HTTP Handler for the polar plot
+    void http_handle_polarplot(nng_aio *aio) { reply(aio, "image/jpeg", []() { return handle_callback_polarplot(); }); }
 
-        std::vector<uint8_t> img = handle_callback_polarplot();
-
-        nng_http_res *res;
-        nng_http_res_alloc(&res);
-        nng_http_res_copy_data(res, img.data(), img.size());
-        nng_http_res_set_header(res, "Content-Type", "image/jpeg");
-        nng_aio_set_output(aio, 0, res);
-        nng_aio_finish(aio, 0);
-        request_mutex.unlock();
-    }
-
-    // HTTP Handler for HTML
-    void http_handle_fft(nng_aio *aio)
-    {
-        request_mutex.lock();
-
-        std::vector<uint8_t> img = handle_callback_fft();
-
-        nng_http_res *res;
-        nng_http_res_alloc(&res);
-        nng_http_res_copy_data(res, img.data(), img.size());
-        nng_http_res_set_header(res, "Content-Type", "image/jpeg");
-        nng_aio_set_output(aio, 0, res);
-        nng_aio_finish(aio, 0);
-        request_mutex.unlock();
-    }
+    // HTTP Handler for FFT
+    void http_handle_fft(nng_aio *aio) { reply(aio, "image/jpeg", []() { return handle_callback_fft(); }); }
 
     // HTTP Handler for Schedule
-    void http_handle_schedule(nng_aio *aio)
-    {
-        request_mutex.lock();
-
-        std::vector<uint8_t> img = handle_callback_schedule();
-
-        nng_http_res *res;
-        nng_http_res_alloc(&res);
-        nng_http_res_copy_data(res, img.data(), img.size());
-        nng_http_res_set_header(res, "Content-Type", "image/jpeg");
-        nng_aio_set_output(aio, 0, res);
-        nng_aio_finish(aio, 0);
-        request_mutex.unlock();
-    }
+    void http_handle_schedule(nng_aio *aio) { reply(aio, "image/jpeg", []() { return handle_callback_schedule(); }); }
 
     void start(std::string http_server_url)
     {
