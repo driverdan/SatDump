@@ -1,6 +1,7 @@
 #include "core/exception.h"
 #include "image/image.h"
 #include "image_utils.h"
+#include "meta.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -298,6 +299,9 @@ namespace satdump
                         for (size_t c = 0; c < img.channels(); c++)
                             img2.set(c, y, x, img.get(c, x, (h - 1) - y));
 
+                // Keep the metadata (e.g. proj cfg, needed for overlays)
+                if (has_metadata(img))
+                    set_metadata(img2, get_metadata(img));
                 img = img2;
             }
             else if (angle == 180)
@@ -315,6 +319,9 @@ namespace satdump
                         for (size_t c = 0; c < img.channels(); c++)
                             img2.set(c, y, x, img.get(c, (w - 1) - x, y));
 
+                // Keep the metadata (e.g. proj cfg, needed for overlays)
+                if (has_metadata(img))
+                    set_metadata(img2, get_metadata(img));
                 img = img2;
             }
             else
