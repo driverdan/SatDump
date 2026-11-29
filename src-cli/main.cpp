@@ -27,7 +27,10 @@ int main(int argc, char *argv[])
     satdump::cli::CommandHandler h;
     int v = h.parse(argc, argv);
     if (v != 0)
+    {
+        satdump::exitSatDump();
         return v;
+    }
     // run() logs the error of a command that threw, and returns true for it
     bool failed = h.run();
 

@@ -4,6 +4,7 @@
 #include "logger.h"
 #include "nlohmann/json_utils.h"
 #include "utils/format.h"
+#include "utils/http.h"
 #include "utils/string.h"
 #include "utils/time.h"
 #include <string>
@@ -93,6 +94,9 @@ namespace satdump
 
         for (auto &url_str : urls_to_fetch)
         {
+            if (http_is_aborted()) // Exiting, every request would fail
+                return;
+
             auto keps = tryFetchOMMFileFromURL(url_str);
 
             h->tr_begin();
@@ -103,6 +107,9 @@ namespace satdump
 
         for (int norad : norads_to_fetch)
         {
+            if (http_is_aborted()) // Exiting, every request would fail
+                return;
+
             auto tles = tryFetchSingleOMMwithNorad(norad);
             if (tles.size() == 1)
                 putKepler(tles[0]);

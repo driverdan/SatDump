@@ -5,6 +5,7 @@
  * @brief Time-based task scheduler
  */
 
+#include <atomic>
 #include <condition_variable>
 #include <map>
 #include <mutex>
@@ -50,7 +51,7 @@ namespace satdump
     class TaskScheduler
     {
     private:
-        bool running = true;
+        std::atomic<bool> running = true;
         bool needs_update = false;
         std::map<std::string, ScheduledTask> scheduled_tasks;
         std::thread task_thread;
@@ -111,5 +112,13 @@ namespace satdump
         }
 
         void start_thread();
+
+        /**
+         * @brief Stop the task scheduler thread, and wait for it to exit.
+         *
+         * If a task is running, this waits for it to return. Once stopped,
+         * no task will run again. Safe to call more than once.
+         */
+        void stop();
     };
 } // namespace satdump

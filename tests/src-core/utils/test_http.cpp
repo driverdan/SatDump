@@ -10,6 +10,7 @@
 #include <chrono>
 #include <curl/curl.h>
 #include <string>
+#include <thread>
 
 // Not declared in http.h, but exported by satdump_core
 namespace satdump
@@ -291,6 +292,117 @@ public:
 
     std::string url() { return "http://127.0.0.1:" + std::to_string(port) + "/"; }
 };
+
+namespace
+{
+    // Undoes http_abort_all() at the end of a test, even when it fails
+    struct AbortGuard
+    {
+        ~AbortGuard() { satdump::http_abort_all(false); }
+    };
+
+    template <typename F>
+    long secondsTaken(F f)
+    {
+        auto start = std::chrono::steady_clock::now();
+        f();
+        return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - start).count();
+    }
+} // namespace
+
+// Used at shutdown, so a scheduled download does not keep SatDump from exiting (#486)
+TEST_CASE("http_abort_all aborts a request in progress", "[utils][http]")
+{
+    NoProxy np;
+    SilentServer server;
+    AbortGuard guard;
+    std::string result;
+    long status = -1;
+    int ret = 0;
+
+    std::thread aborter(
+        []
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            satdump::http_abort_all();
+        });
+    long elapsed = secondsTaken([&] { ret = satdump::perform_http_request(server.url(), result, "", nullptr, &status); });
+    aborter.join();
+
+    CHECK(ret == 1);
+    CHECK(status == 0);
+    CHECK(elapsed < satdump::HTTP_STALL_TIMEOUT - 10);
+}
+
+TEST_CASE("http_abort_all aborts a request in progress that reports its progress", "[utils][http]")
+{
+    NoProxy np;
+    SilentServer server;
+    AbortGuard guard;
+    std::string result;
+    float progress = 0;
+    int ret = 0;
+
+    std::thread aborter(
+        []
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            satdump::http_abort_all();
+        });
+    long elapsed = secondsTaken([&] { ret = satdump::perform_http_request(server.url(), result, "", &progress); });
+    aborter.join();
+
+    CHECK(ret == 1);
+    CHECK(elapsed < satdump::HTTP_STALL_TIMEOUT - 10);
+}
+
+TEST_CASE("http_abort_all aborts a POST request in progress", "[utils][http]")
+{
+    NoProxy np;
+    SilentServer server;
+    AbortGuard guard;
+    std::string result;
+    int ret = 0;
+
+    std::thread aborter(
+        []
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            satdump::http_abort_all();
+        });
+    long elapsed = secondsTaken([&] { ret = satdump::perform_http_request_post(server.url(), result, "x=1"); });
+    aborter.join();
+
+    CHECK(ret == 1);
+    CHECK(elapsed < satdump::HTTP_POST_TIMEOUT - 10);
+}
+
+TEST_CASE("http_abort_all fails later requests until it is undone", "[utils][http]")
+{
+    NoProxy np;
+    AbortGuard guard;
+    OneShotHttpServer server("200 OK", "hello");
+
+    satdump::http_abort_all();
+    CHECK(satdump::http_is_aborted());
+    // Retry loops must not keep trying while exiting
+    CHECK_FALSE(satdump::http_request_should_retry(0));
+    CHECK_FALSE(satdump::http_request_should_retry(503));
+    std::string result;
+    long status = -1;
+    CHECK(satdump::perform_http_request(server.url("/a"), result, "", nullptr, &status) == 1);
+    CHECK(status == 0);
+    CHECK(result.empty());
+    CHECK(satdump::perform_http_request_post(server.url("/b"), result, "x=1") == 1);
+
+    satdump::http_abort_all(false);
+    CHECK_FALSE(satdump::http_is_aborted());
+    CHECK(satdump::http_request_should_retry(503));
+    CHECK(satdump::perform_http_request(server.url("/a"), result) == 0);
+    CHECK(result == "hello");
+    server.finish();
+    CHECK(server.requests.size() == 1);
+}
 
 // Each of these waits for HTTP_STALL_TIMEOUT, so they are hidden: run them with "[slow]"
 TEST_CASE("perform_http_request gives up on a server that never answers", "[.][slow][utils][http]")

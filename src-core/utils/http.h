@@ -62,6 +62,7 @@ namespace satdump
      * 429 Too Many Requests and 5xx server errors, but not of
      * other statuses, such as 403 or 404, which a retry would
      * only get again.
+     * Never retries once http_abort_all() was called.
      *
      * @param http_status status reported by perform_http_request()
      * @return true if the request may succeed when retried
@@ -80,4 +81,31 @@ namespace satdump
      * @return 0 on success, 1 if the request failed or the server answered with a status of 300 or above
      */
     int perform_http_request_post(std::string url_str, std::string &result, std::string post_req, std::string added_header = "");
+
+    /**
+     * @brief Initialize libcurl for the whole program.
+     *
+     * Called once by initSatDump(), before any other thread exists.
+     * libcurl stays initialized until the program exits. Requests also
+     * work without it, as each one initializes libcurl as well.
+     */
+    void http_init();
+
+    /**
+     * @brief Abort all HTTP requests made with perform_http_request()
+     * or perform_http_request_post(), for shutdown.
+     *
+     * Requests in progress, on any thread, fail within about a second,
+     * and any later request fails at once, until this is called again
+     * with false (which is only meant for tests).
+     *
+     * @param abort true to abort requests, false to allow them again
+     */
+    void http_abort_all(bool abort = true);
+
+    /**
+     * @brief Whether http_abort_all() aborts HTTP requests at the moment,
+     * so code making many requests can stop early.
+     */
+    bool http_is_aborted();
 } // namespace satdump

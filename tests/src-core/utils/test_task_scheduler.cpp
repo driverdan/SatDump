@@ -85,6 +85,14 @@ namespace
     {
         int payload;
     };
+    struct SchedEventJ
+    {
+        int payload;
+    };
+    struct SchedEventK
+    {
+        int payload;
+    };
 
     template <typename T>
     std::shared_ptr<Recorder> listen(const std::string &tag)
@@ -96,8 +104,7 @@ namespace
 
     const auto LONG_TIMEOUT = std::chrono::milliseconds(20000);
 
-    // ~TaskScheduler notifies without holding the mutex, so a notify sent right as the thread starts
-    // waiting can be lost (see #185). Letting the thread settle into its wait first avoids that.
+    // Lets the scheduler thread run any extra (unwanted) task before the test checks the counts
     void settle() { std::this_thread::sleep_for(std::chrono::milliseconds(150)); }
 } // namespace
 
@@ -167,6 +174,78 @@ TEST_CASE("TaskScheduler add_task with an existing name replaces the task", "[ut
     CHECK(rec_old->count("old") == 0);
     CHECK(rec_new->count("new") == 1);
     CHECK(rec_new->last_payload["new"] == 99);
+}
+
+// Stopping used to set `running` and notify without the mutex, so the wakeup was lost if it came
+// between the thread checking its wait predicate and starting to wait, and stopping then blocked
+// until the next task was due, here an hour away (#185). The ctest timeout catches a hang.
+TEST_CASE("TaskScheduler stops at once while waiting for a far away task", "[utils][task_scheduler]")
+{
+    auto rec = listen<SchedEventJ>("far");
+    time_t now = time(nullptr);
+    for (int i = 0; i < 200; i++)
+    {
+        auto start = std::chrono::steady_clock::now();
+        {
+            satdump::TaskScheduler sched;
+            sched.add_task("unit_test_far", std::make_shared<SchedEventJ>(SchedEventJ{i}), now, 3600);
+            sched.start_thread();
+            if (i % 2)
+                std::this_thread::yield();
+        }
+        REQUIRE(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+    }
+    CHECK(rec->count("far") == 0);
+}
+
+// exitSatDump() stops the scheduler, waiting for the task in progress, so that no task runs while
+// the program is torn down (#486)
+TEST_CASE("TaskScheduler stop waits for the running task and runs no more", "[utils][task_scheduler]")
+{
+    struct Gate
+    {
+        std::mutex mtx;
+        std::condition_variable cv;
+        bool started = false;
+        bool done = false;
+        int runs = 0;
+    };
+    auto gate = std::make_shared<Gate>();
+    satdump::eventBus->register_handler<SchedEventK>(
+        [gate](SchedEventK)
+        {
+            {
+                std::lock_guard<std::mutex> l(gate->mtx);
+                gate->started = true;
+                gate->runs++;
+            }
+            gate->cv.notify_all();
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            std::lock_guard<std::mutex> l(gate->mtx);
+            gate->done = true;
+        });
+
+    satdump::TaskScheduler sched;
+    // Due at once, and again every second
+    sched.add_task("unit_test_stop", std::make_shared<SchedEventK>(SchedEventK{0}), 0, 1);
+    sched.start_thread();
+    {
+        std::unique_lock<std::mutex> l(gate->mtx);
+        REQUIRE(gate->cv.wait_for(l, LONG_TIMEOUT, [&] { return gate->started; }));
+    }
+
+    sched.stop();
+    {
+        std::lock_guard<std::mutex> l(gate->mtx);
+        CHECK(gate->done);
+        CHECK(gate->runs == 1);
+    }
+
+    // Stopping again, then destroying, is harmless, and nothing runs any more
+    sched.stop();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    std::lock_guard<std::mutex> l(gate->mtx);
+    CHECK(gate->runs == 1);
 }
 
 TEST_CASE("TaskScheduler destructor without start_thread is safe", "[utils][task_scheduler]")

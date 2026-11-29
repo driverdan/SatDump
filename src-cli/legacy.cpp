@@ -1,4 +1,5 @@
 #include "legacy.h"
+#include "init.h"
 #include "logger.h"
 
 int main_old(int argc, char *argv[]);
@@ -33,6 +34,8 @@ namespace satdump
         for (auto &a : args)
             vec.push_back((char *)a.c_str());
 
-        exit(main_old(vec.size(), vec.data()));
+        int ret = main_old(vec.size(), vec.data());
+        satdump::exitSatDump();
+        exit(ret);
     }
 } // namespace satdump

@@ -58,11 +58,30 @@ namespace satdump
 
     void TaskScheduler::start_thread() { task_thread = std::thread(&TaskScheduler::thread_func, this); }
 
-    TaskScheduler::~TaskScheduler()
+    void TaskScheduler::stop()
     {
+        // Set before taking the mutex, which the thread holds while it runs a task, so that it
+        // does not start another task once the current one returns
         running = false;
+
+        // Stopped from within a task (e.g. it called exit()). The thread holds the mutex and cannot
+        // wait for itself, but it exits once the task returns
+        if (task_thread.joinable() && task_thread.get_id() == std::this_thread::get_id())
+        {
+            task_thread.detach();
+            return;
+        }
+
+        // Taking the mutex before notifying means the thread either has not checked the wait
+        // predicate yet, and sees running is false, or is already waiting, and gets the wakeup.
+        // It cannot miss it in between (#185)
+        {
+            std::lock_guard<std::mutex> lock(task_mtx);
+        }
         cv.notify_one();
         if (task_thread.joinable())
             task_thread.join();
     }
+
+    TaskScheduler::~TaskScheduler() { stop(); }
 } // namespace satdump

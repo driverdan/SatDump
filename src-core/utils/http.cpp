@@ -1,11 +1,36 @@
 #include "http.h"
 #include "logger.h"
 #include "satdump_vars.h"
+#include <atomic>
 #include <cstring>
 #include <curl/curl.h>
 
 namespace satdump
 {
+    namespace
+    {
+        std::atomic<bool> abort_requested = false;
+
+        // Called by curl about once a second, and on progress. Aborts the request when shutting down
+        int curl_abort_check_func(void *, curl_off_t, curl_off_t, curl_off_t, curl_off_t) { return abort_requested ? 1 : 0; }
+
+        void log_curl_error(CURLcode res, const char *error_buffer)
+        {
+            if (res == CURLE_ABORTED_BY_CALLBACK && abort_requested)
+                logger->warn("HTTP request aborted, as SatDump is exiting");
+            else if (strlen(error_buffer))
+                logger->error("curl_easy_perform() failed: %s", error_buffer);
+            else
+                logger->error("curl_easy_perform() failed: %s", curl_easy_strerror(res));
+        }
+    } // namespace
+
+    void http_init() { curl_global_init(CURL_GLOBAL_ALL); }
+
+    void http_abort_all(bool abort) { abort_requested = abort; }
+
+    bool http_is_aborted() { return abort_requested; }
+
     size_t curl_write_std_string(void *contents, size_t size, size_t nmemb, std::string *s)
     {
         size_t newLength = size * nmemb;
@@ -22,6 +47,8 @@ namespace satdump
 
     int curl_float_progress_func(void *ptr, curl_off_t TotalToDownload, curl_off_t NowDownloaded, curl_off_t TotalToUpload, curl_off_t NowUploaded)
     {
+        if (abort_requested)
+            return 1;
         float *pptr = (float *)ptr;
         if (TotalToDownload != 0)
             *pptr = (float)NowDownloaded / (float)TotalToDownload;
@@ -39,6 +66,12 @@ namespace satdump
 
         if (http_status != nullptr)
             *http_status = 0;
+
+        if (abort_requested)
+        {
+            logger->warn("HTTP request to %s not made, as SatDump is exiting", url_str.c_str());
+            return 1;
+        }
 
         curl_global_init(CURL_GLOBAL_ALL);
 
@@ -72,18 +105,15 @@ namespace satdump
             {
                 curl_easy_setopt(curl, CURLOPT_XFERINFODATA, progress);
                 curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_float_progress_func);
-                curl_easy_setopt(curl, CURLOPT_NOPROGRESS, false);
             }
+            else
+                curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_abort_check_func);
+            curl_easy_setopt(curl, CURLOPT_NOPROGRESS, false);
 
             res = curl_easy_perform(curl);
 
             if (res != CURLE_OK)
-            {
-                if (strlen(error_buffer))
-                    logger->error("curl_easy_perform() failed: %s", error_buffer);
-                else
-                    logger->error("curl_easy_perform() failed: %s", curl_easy_strerror(res));
-            }
+                log_curl_error(res, error_buffer);
             else
             {
                 // An error page, or a redirect that was not followed, is not the requested document.
@@ -107,7 +137,12 @@ namespace satdump
         return ret;
     }
 
-    bool http_request_should_retry(long http_status) { return http_status == 0 || http_status == 429 || http_status >= 500; }
+    bool http_request_should_retry(long http_status)
+    {
+        if (abort_requested) // A retry would be aborted too
+            return false;
+        return http_status == 0 || http_status == 429 || http_status >= 500;
+    }
 
     int perform_http_request_post(std::string url_str, std::string &result, std::string post_req, std::string added_header)
     {
@@ -115,6 +150,12 @@ namespace satdump
         CURLcode res;
         bool ret = 1;
         char error_buffer[CURL_ERROR_SIZE] = {0};
+
+        if (abort_requested)
+        {
+            logger->warn("HTTP POST request not made, as SatDump is exiting");
+            return 1;
+        }
 
         curl_global_init(CURL_GLOBAL_ALL);
 
@@ -131,6 +172,8 @@ namespace satdump
             curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, HTTP_STALL_MIN_BYTES_PER_SEC);
             curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, HTTP_STALL_TIMEOUT);
             curl_easy_setopt(curl, CURLOPT_TIMEOUT, HTTP_POST_TIMEOUT);
+            curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_abort_check_func);
+            curl_easy_setopt(curl, CURLOPT_NOPROGRESS, false);
 
 #ifdef CURLSSLOPT_NATIVE_CA
             curl_easy_setopt(curl, CURLOPT_SSL_OPTIONS, CURLSSLOPT_NATIVE_CA);
@@ -147,12 +190,7 @@ namespace satdump
             res = curl_easy_perform(curl);
 
             if (res != CURLE_OK)
-            {
-                if (strlen(error_buffer))
-                    logger->error("curl_easy_perform() failed: %s", error_buffer);
-                else
-                    logger->error("curl_easy_perform() failed: %s", curl_easy_strerror(res));
-            }
+                log_curl_error(res, error_buffer);
             else
             {
                 // An error page is not a successful POST. Redirects are not followed here.

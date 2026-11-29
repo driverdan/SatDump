@@ -13,6 +13,8 @@
 #include "init.h"
 #include "logger.h"
 #include "satdump_vars.h"
+#include "utils/http.h"
+#include <atomic>
 #include <filesystem>
 
 #include "db/db_handler.h"
@@ -98,6 +100,10 @@ namespace satdump
     void initSatDump(bool is_gui)
     {
         initCrashDump();
+
+        // Before any other thread can use libcurl, and before exitSatDump() is
+        // registered below, so libcurl/OpenSSL exit handlers run after it
+        http_init();
 
 #if ENABLE_I18N
         initLanguage();
@@ -241,13 +247,27 @@ namespace satdump
         logger->error(_("specify -DCMAKE_BUILD_TYPE=Release in CMake."));
 #endif
 
+        // Make sure the scheduled tasks are stopped on every way out of the program, including exit()
+        // and returning from main() without calling exitSatDump(). Otherwise a task (e.g. the IERS
+        // update) keeps running while static and library objects it uses are destroyed (#486)
+        std::atexit(exitSatDump);
+
         // Start task scheduler
         taskScheduler->start_thread();
     }
 
     void exitSatDump()
     {
+        static std::atomic<bool> exited = false;
+        if (exited.exchange(true))
+            return;
+
         logger->info(_("Exiting SatDump! Bye!"));
+
+        // Do not wait for a slow or stalled download in a scheduled task
+        http_abort_all();
+        if (taskScheduler)
+            taskScheduler->stop();
         taskScheduler.reset();
     }
 } // namespace satdump
