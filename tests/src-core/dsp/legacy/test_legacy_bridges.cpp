@@ -112,6 +112,28 @@ TEST_CASE("ndsp New2OldBlock stops chunking once the legacy writer is stopped", 
     ndsp_test::pushSamples<float>(*in, data);
     ndsp_test::pushTerminator(*in);
     REQUIRE(ndsp_test::stopBlock(b));
+
+    // A failed swap() leaves writeBuf in place: it must still hold the first
+    // chunk, not the last one copied by a loop that ignored the failure
+    for (int i = 0; i < 10; i++)
+        REQUIRE(b->old_stream->writeBuf[i] == data[i]);
+}
+
+// A zero legacy buffer size (default_buffer_size is not validated) must not
+// hang the block in a chunk loop that never advances
+TEST_CASE("ndsp New2OldBlock drops buffers when the legacy stream has no room", "[dsp][legacy][new2old]")
+{
+    auto b = std::make_shared<New2OldBlock<float>>();
+    b->old_stream = std::make_shared<dsp::stream<float>>(0);
+    REQUIRE(b->old_stream->getBufferSize() == 0);
+    auto in = std::make_shared<DSPStream>(4);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, in}, 0);
+    b->start();
+    auto data = ndsp_test::randomFloats(100, 75);
+    ndsp_test::pushSamples<float>(*in, data);
+    ndsp_test::pushTerminator(*in);
+    REQUIRE(ndsp_test::stopBlock(b));
+    CHECK_FALSE(b->old_stream->getReady());
 }
 
 TEST_CASE("ndsp New2OldBlock ids and config", "[dsp][legacy][new2old]")

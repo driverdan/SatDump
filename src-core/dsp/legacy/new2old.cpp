@@ -1,5 +1,6 @@
 #include "new2old.h"
 #include "dsp/block_helpers.h"
+#include "logger.h"
 #include <algorithm>
 #include <cstring>
 
@@ -32,7 +33,15 @@ namespace satdump
 
             // The legacy stream buffers only hold getBufferSize() samples, larger
             // input buffers are forwarded in several chunks
-            const uint32_t max_chunk = old_stream->getBufferSize();
+            const int buffer_size = old_stream->getBufferSize();
+            if (buffer_size <= 0)
+            {
+                logger->error("New2OldBlock: legacy stream buffer size is %d, dropping %d samples", buffer_size, (int)iblk.size);
+                inputs[0].fifo->free(iblk);
+                return false;
+            }
+
+            const uint32_t max_chunk = buffer_size;
             for (uint32_t off = 0; off < iblk.size;)
             {
                 uint32_t n = std::min<uint32_t>(iblk.size - off, max_chunk);
