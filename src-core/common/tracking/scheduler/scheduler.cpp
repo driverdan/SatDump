@@ -50,6 +50,13 @@ namespace satdump
         {
             upcoming_satellite_passes_mtx.lock();
 
+            // setEngaged() may have disengaged while we were waiting for the lock
+            if (!autotrack_engaged)
+            {
+                upcoming_satellite_passes_mtx.unlock();
+                return;
+            }
+
             if (autotrack_cfg.multi_mode)
             {
                 bool update = false;
@@ -64,7 +71,7 @@ namespace satdump
                             vfo_mode_norads_vis.insert({pass.norad, pass});
 
                             logger->critical("AOS!!!!!!!!!!!!!! %d", pass.norad);
-                            eventBus->fire_event<events::TrackingSchedulerAOSEvent>({upcoming_satellite_passes_sel[0]});
+                            eventBus->fire_event<events::TrackingSchedulerAOSEvent>({pass});
                             TrackedObject obj;
                             for (auto &v : enabled_satellites)
                                 if (v.norad == pass.norad)
@@ -80,7 +87,7 @@ namespace satdump
                     if (curr_time > p.second.los_time)
                     {
                         logger->critical("LOS!!!!!!!!!!!!!! %d ", p.first);
-                        eventBus->fire_event<events::TrackingSchedulerLOSEvent>({upcoming_satellite_passes_sel[0]});
+                        eventBus->fire_event<events::TrackingSchedulerLOSEvent>({p.second});
                         TrackedObject obj;
                         for (auto &v : enabled_satellites)
                             if (v.norad == p.first)
@@ -94,8 +101,10 @@ namespace satdump
                 }
 
                 if (update)
-                {
                     updateAutotrackPasses(curr_time);
+
+                if (update && upcoming_satellite_passes_sel.size() > 0)
+                {
                     TrackedObject obj;
                     for (auto &v : enabled_satellites)
                         if (v.norad == upcoming_satellite_passes_sel[0].norad)
@@ -120,7 +129,7 @@ namespace satdump
                     }
                 }
 
-                if (curr_time > upcoming_satellite_passes_sel[0].los_time && upcoming_satellite_passes_sel.size() > 0)
+                if (upcoming_satellite_passes_sel.size() > 0 && curr_time > upcoming_satellite_passes_sel[0].los_time)
                 {
                     if (autotrack_pass_has_started)
                     {
@@ -135,6 +144,7 @@ namespace satdump
                     autotrack_pass_has_started = false;
                     updateAutotrackPasses(curr_time);
 
+                    if (upcoming_satellite_passes_sel.size() > 0)
                     {
                         TrackedObject obj;
                         for (auto &v : enabled_satellites)
@@ -212,10 +222,10 @@ namespace satdump
     void AutoTrackScheduler::setEngaged(bool v, double curr_time)
     {
         upcoming_satellite_passes_mtx.lock();
-        autotrack_engaged = v;
         updateAutotrackPasses(curr_time);
 
-        if (autotrack_engaged && upcoming_satellite_passes_sel.size() > 0)
+        // Only set the flag once the passes are known, so that it never reads true with an empty list
+        if (v && upcoming_satellite_passes_sel.size() > 0)
         {
             TrackedObject obj;
             for (auto &v : enabled_satellites)
@@ -223,6 +233,7 @@ namespace satdump
                     obj = v;
             eng_callback(autotrack_cfg, upcoming_satellite_passes_sel[0], obj);
             autotrack_pass_has_started = false;
+            autotrack_engaged = true;
         }
         else
         {

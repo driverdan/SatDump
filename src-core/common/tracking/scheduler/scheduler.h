@@ -5,6 +5,7 @@
 #include "image/image.h"
 #include "nlohmann/json_utils.h"
 #include "passes.h"
+#include <atomic>
 #include <functional>
 
 namespace satdump
@@ -165,7 +166,7 @@ namespace satdump
         std::vector<std::string> satoptions;
 
     private:
-        bool backend_should_run = false;
+        std::atomic<bool> backend_should_run{false};
         std::thread backend_thread;
         void backend_run();
 
@@ -188,7 +189,8 @@ namespace satdump
         std::vector<SatellitePass> upcoming_satellite_passes_all;
         std::vector<SatellitePass> upcoming_satellite_passes_sel;
 
-        bool autotrack_engaged = false;
+        // Written under upcoming_satellite_passes_mtx, but also read without it
+        std::atomic<bool> autotrack_engaged{false};
 
         void processAutotrack(double curr_time);
         void updateAutotrackPasses(double curr_time);

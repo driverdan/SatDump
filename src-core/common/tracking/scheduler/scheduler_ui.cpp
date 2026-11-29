@@ -128,7 +128,8 @@ namespace satdump
         if (autotrack_engaged)
             style::endDisabled();
         ImGui::SameLine();
-        bool set_engaged = ImGui::Checkbox("Engage Autotrack", &autotrack_engaged);
+        bool engage = autotrack_engaged;
+        bool set_engaged = ImGui::Checkbox("Engage Autotrack", &engage);
 
 #if 1
         {
@@ -398,13 +399,16 @@ namespace satdump
 
         upcoming_satellite_passes_mtx.unlock();
         if (set_engaged)
-            setEngaged(autotrack_engaged, curr_time);
+            setEngaged(engage, curr_time);
 
         ImGui::Dummy({0, 0});
     }
 
     image::Image AutoTrackScheduler::getScheduleImage(int width, double curr_time)
     {
+        // Called from the webserver thread while the scheduler thread may update the passes
+        std::lock_guard<std::mutex> lock(upcoming_satellite_passes_mtx);
+
         image::Image img;
 
         float ui_scale = 1;
