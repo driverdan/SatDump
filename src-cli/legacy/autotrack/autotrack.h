@@ -145,3 +145,18 @@ public:
 };
 
 int main_autotrack(int argc, char *argv[]);
+// What the /status page shows besides the status of the object tracker
+struct AutoTrackStatusPageInfo
+{
+    std::string hardware;
+    bool started = false;
+    double samplerate = 0;
+    double frequency = 0;
+    bool use_localtime = false;
+    bool fft_enabled = false;
+    time_t cache_buster = 0;
+};
+
+// Body of the /status page, from ObjectTracker::getStatus(). Keys it lacks, such as the range
+// while no satellite is tracked, are shown as N/A.
+std::string autotrack_status_page(const nlohmann::json &status, const AutoTrackStatusPageInfo &info);

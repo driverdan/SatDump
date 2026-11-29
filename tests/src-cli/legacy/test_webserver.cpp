@@ -113,6 +113,47 @@ TEST_CASE("webserver default callbacks", "[cli][legacy][webserver]")
     CHECK(page.body == "Please use /api for JSON data");
 }
 
+TEST_CASE("webserver replies 500 when a callback throws, and keeps serving", "[cli][legacy][webserver]")
+{
+    WebserverGuard guard;
+    LogCapture log;
+    std::atomic<bool> fail{true};
+    webserver::add_polarplot_handler = true;
+    webserver::handle_callback = [&fail]()
+    {
+        if (fail)
+            throw std::runtime_error("unit api broke");
+        return std::string("{}");
+    };
+    // What /status of autotrack did without a tracked satellite (#195)
+    webserver::handle_callback_html = [](std::string) -> std::string
+    {
+        nlohmann::json status = nlohmann::json::object();
+        return std::to_string(status["sat_current_range"].get<double>());
+    };
+    webserver::handle_callback_polarplot = []() -> std::vector<uint8_t> { throw 42; };
+
+    RunningServer server;
+
+    // Nothing unwinds through nng, and the request mutex is released every time
+    for (int i = 0; i < 2; i++)
+    {
+        CHECK(server.get("/api").status == 500);
+        CHECK(server.get("/status").status == 500);
+        CHECK(server.get("/polarplot.jpeg").status == 500);
+    }
+
+    INFO(log.dump());
+    CHECK(log.contains("Webserver request failed : unit api broke", slog::LOG_ERROR));
+    CHECK(log.contains("type must be number, but is null", slog::LOG_ERROR));
+    CHECK(log.contains("Webserver request failed", slog::LOG_ERROR));
+
+    fail = false;
+    HttpResponse res = server.get("/api");
+    CHECK(res.status == 200);
+    CHECK(res.body == "{}");
+}
+
 TEST_CASE("webserver only accepts GET", "[cli][legacy][webserver]")
 {
     WebserverGuard guard;

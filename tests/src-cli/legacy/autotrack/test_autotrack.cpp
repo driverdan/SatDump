@@ -115,6 +115,77 @@ TEST_CASE("main_autotrack fails when the configuration file does not exist", "[c
     CHECK_FALSE(std::filesystem::exists(env.out));
 }
 
+TEST_CASE("autotrack_status_page shows N/A for what the tracker does not have", "[cli][legacy][autotrack]")
+{
+    AutotrackEnv env;
+    AutoTrackStatusPageInfo info;
+    info.hardware = "Unit Hardware";
+    info.started = true;
+    info.samplerate = 2.4e6;
+    info.frequency = 137.1e6;
+    info.cache_buster = 1234;
+
+    SECTION("no satellite tracked")
+    {
+        // A tracker that was never given an object has no range: reading it used to throw
+        // out of the HTTP callback (#195)
+        nlohmann::json status;
+        {
+            satdump::ObjectTracker tracker;
+            status = tracker.getStatus();
+        }
+        REQUIRE_FALSE(status.contains("sat_current_range"));
+
+        std::string page;
+        REQUIRE_NOTHROW(page = autotrack_status_page(status, info));
+        CHECK_THAT(page, ContainsSubstring("<p>Hardware: <span class=\"fakeinput\">Unit Hardware</span></p>"));
+        CHECK_THAT(page, ContainsSubstring("<p>Started: <span class=\"fakeinput\">YES</span></p>"));
+        CHECK_THAT(page, ContainsSubstring("<p>Sample rate: <span class=\"fakeinput\">2.400000</span> Msps</p>"));
+        CHECK_THAT(page, ContainsSubstring("<p>Current object: <span class=\"fakeinput\">None</span></p>"));
+        CHECK_THAT(page, ContainsSubstring("Range <span class=\"fakeinput\">N/A</span> km"));
+        CHECK_THAT(page, ContainsSubstring("Azimuth <span class=\"fakeinput\">0.00</span>"));
+        CHECK_THAT(page, ContainsSubstring("<img src=\"polarplot.jpeg?r=1234\""));
+        CHECK_THAT(page, !ContainsSubstring("<h2>FFT</h2>"));
+    }
+
+    SECTION("a satellite tracked")
+    {
+        nlohmann::json status = {{"object_name", "UNIT POLAR"},
+                                 {"sat_current_pos", {{"az", 12.345}, {"el", 6.789}}},
+                                 {"sat_current_range", 1500.25},
+                                 {"next_aos_time", 0.0},
+                                 {"next_los_time", 0.0},
+                                 {"next_event_in", 42.9},
+                                 {"next_event_is_aos", true},
+                                 {"rotator_engaged", true},
+                                 {"rotator_tracking", false},
+                                 {"rot_current_pos", {{"az", 1.0}, {"el", 2.0}}},
+                                 {"rot_current_req_pos", {{"az", 3.0}, {"el", 4.0}}}};
+        info.fft_enabled = true;
+
+        std::string page = autotrack_status_page(status, info);
+        CHECK_THAT(page, ContainsSubstring("<p>Current object: <span class=\"fakeinput\">UNIT POLAR</span></p>"));
+        CHECK_THAT(page, ContainsSubstring("Azimuth <span class=\"fakeinput\">12.35</span>"));
+        CHECK_THAT(page, ContainsSubstring("Elevation <span class=\"fakeinput\">6.79</span>"));
+        CHECK_THAT(page, ContainsSubstring("Range <span class=\"fakeinput\">1500.25</span> km"));
+        CHECK_THAT(page, ContainsSubstring("</span> (in <span class=\"fakeinput\">42</span> seconds)</p><p>Next LOS time"));
+        CHECK_THAT(page, ContainsSubstring("<span class=\"fakeinput true\">engaged</span>"));
+        CHECK_THAT(page, ContainsSubstring("<span class=\"fakeinput false\">not tracking</span>"));
+        CHECK_THAT(page, ContainsSubstring("requested <span class=\"fakeinput\">3.00</span> °, actual <span class=\"fakeinput\">1.00</span>"));
+        CHECK_THAT(page, ContainsSubstring("<h2>FFT</h2><img src=\"fft.jpeg?r=1234\""));
+    }
+
+    SECTION("an empty status")
+    {
+        std::string page;
+        REQUIRE_NOTHROW(page = autotrack_status_page(nlohmann::json::object(), info));
+        CHECK_THAT(page, ContainsSubstring("<p>Next AOS time: <span class=\"fakeinput\">N/A</span></p>"));
+        CHECK_THAT(page, ContainsSubstring("(in <span class=\"fakeinput\">N/A</span> seconds)"));
+        CHECK_THAT(page, ContainsSubstring("<span class=\"fakeinput false\">not engaged</span>"));
+        CHECK_THAT(page, ContainsSubstring("Range <span class=\"fakeinput\">N/A</span> km"));
+    }
+}
+
 #ifndef _WIN32
 TEST_CASE("main_autotrack sets everything up and stops on its signal flag", "[cli][legacy][autotrack]")
 {
@@ -202,11 +273,19 @@ TEST_CASE("AutoTrackApp serves its status over HTTP", "[cli][legacy][autotrack]"
             CHECK((uint8_t)res.body[res.body.size() - 1] == 0xD9);
         }
 
+        SECTION("/status can be asked for before the elements are loaded")
+        {
+            // The tracker may not have the range of the satellite yet (#195)
+            HttpResponse res = httpRequest(port, "/status");
+            REQUIRE(res.ok);
+            CHECK(res.status == 200);
+            CHECK_THAT(res.body, ContainsSubstring("<p>Hardware: <span class=\"fakeinput\">File Source</span></p>"));
+        }
+
         SECTION("/status is the body of the page")
         {
-            // The page needs the range of the tracked satellite, which the tracker only has
-            // once its thread has loaded the elements. Asking earlier would take the test
-            // executable down (see #195).
+            // Wait for the range of the tracked satellite, which the tracker only has once its
+            // thread has loaded the elements
             REQUIRE(test_helpers::waitUntil(
                 [&]()
                 {
