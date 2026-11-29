@@ -125,14 +125,17 @@ namespace net
 #endif
         }
 
+        // Makes recv() give up after 10ms without data. A timeout throws, like any other receive error
         void enableTimeout()
         {
+#if defined(_WIN32)
+            // Winsock takes a DWORD in milliseconds, not a timeval. 0 would mean no timeout
+            DWORD read_timeout = 10;
+            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char *)&read_timeout, sizeof read_timeout);
+#else
             struct timeval read_timeout;
             read_timeout.tv_sec = 0;
             read_timeout.tv_usec = 1e4;
-#if defined(_WIN32)
-            setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&read_timeout, sizeof read_timeout);
-#else
             setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &read_timeout, sizeof read_timeout);
 #endif
         }
