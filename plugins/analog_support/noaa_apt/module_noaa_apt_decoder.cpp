@@ -842,8 +842,10 @@ namespace noaa_apt
             }
 #endif
 
-            avhrr_products.images.push_back({-1, "APT-A", "a", cha, 8});
-            avhrr_products.images.push_back({-2, "APT-B", "b", chb, 8});
+            // The raw APT-A and APT-B sides use indices 6 and 7, just past the 6 AVHRR channels (matching
+            // wavenumbers[6]/[7] below). -1 must not be used: get_proj_cfg(-1) returns the global config.
+            avhrr_products.images.push_back({6, "APT-A", "a", cha, 8});
+            avhrr_products.images.push_back({7, "APT-B", "b", chb, 8});
 
             // CALIBRATION
             {

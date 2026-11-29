@@ -274,6 +274,27 @@ TEST_CASE("ImageProduct get_proj_cfg does not add a projection to the product", 
     CHECK_FALSE(p.has_proj_cfg());
 }
 
+// noaa_apt stores the raw APT-A and APT-B images at abs_index 6 and 7. An image at -1,
+// as APT-A used to be, only ever gets the global config (#491)
+TEST_CASE("ImageProduct get_proj_cfg of an APT-like product", "[products][image_product]")
+{
+    ImageProduct p;
+    p.images.push_back(holder(6, "a", patternImage(8, 10, 6, 1)));
+    p.images.push_back(holder(7, "b", patternImage(8, 10, 6, 2)));
+    p.set_proj_cfg({{"type", "noaa_apt_single_line"}});
+
+    for (std::string name : {"a", "b"})
+    {
+        auto cfg = p.get_proj_cfg(p.get_channel_image(name).abs_index);
+        CHECK(cfg["type"] == "noaa_apt_single_line");
+        CHECK(cfg["width"] == 10);
+        CHECK(cfg["height"] == 6);
+    }
+
+    p.images[0].abs_index = -1;
+    CHECK_FALSE(p.get_proj_cfg(p.get_channel_image("a").abs_index).contains("width"));
+}
+
 TEST_CASE("ImageProduct calibration config helpers", "[products][image_product]")
 {
     ImageProduct p;

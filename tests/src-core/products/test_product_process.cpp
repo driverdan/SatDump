@@ -22,9 +22,10 @@ namespace
         void write(const std::string &rel, const std::string &content) { writeFile((dir.path / "resources" / rel).string(), content); }
     };
 
-    // Shaped like the noaa_apt output when no AVHRR channel could be identified:
-    // only the raw APT-A (abs_index -1) and APT-B (abs_index -2) channels, no
-    // calibration and no projection.
+    // Shaped like the noaa_apt output of older versions when no AVHRR channel could be
+    // identified: only the raw APT-A (abs_index -1) and APT-B (abs_index -2) channels, no
+    // calibration and no projection. Such product files still exist; the decoder now uses
+    // abs_index 6 and 7 (#491).
     std::shared_ptr<ImageProduct> makeUnidentifiedAptProduct()
     {
         auto p = std::make_shared<ImageProduct>();
