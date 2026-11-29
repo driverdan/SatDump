@@ -257,3 +257,40 @@ TEST_CASE("fazzt::FazztProcessor resizes a file on a repeated head", "[common][m
         CHECK(files[0].data == std::vector<uint8_t>(d0.begin(), d0.begin() + 60));
     }
 }
+
+TEST_CASE("fazzt::FazztProcessor ignores body frames shorter than the body header", "[common][mpeg_ts][fazzt]")
+{
+    fazzt::FazztProcessor proc(PAYLOAD);
+    const uint32_t id = 9;
+    proc.work(headFrame(id, "short.bin", 1, 10));
+
+    SECTION("8 to 15 bytes are dropped")
+    {
+        // These gave a negative memcpy length, and 8 or 9 bytes also read the part number past the
+        // end of the frame
+        for (int size = 8; size < 16; size++)
+        {
+            std::vector<uint8_t> f(size, 0xAA);
+            f[1] = 0x01;
+            putLE16(f, 2, size);
+            putLE32(f, 4, id);
+            if (size >= 10)
+                putLE16(f, 8, 0);
+            CHECK(proc.work(f).empty());
+        }
+
+        auto files = proc.work(tailFrame(id));
+        REQUIRE(files.size() == 1);
+        CHECK(files[0].has_parts == std::vector<bool>{false});
+        CHECK(files[0].data == std::vector<uint8_t>(10, 0));
+    }
+
+    SECTION("16 bytes, the header with no payload, is accepted")
+    {
+        proc.work(bodyFrame(id, 0, {}));
+        auto files = proc.work(tailFrame(id));
+        REQUIRE(files.size() == 1);
+        CHECK(files[0].has_parts == std::vector<bool>{true});
+        CHECK(files[0].data == std::vector<uint8_t>(10, 0));
+    }
+}

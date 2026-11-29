@@ -64,7 +64,7 @@ namespace fazzt
                         files_in_progress.insert({id, file});
                 }
             }
-            else if (pkt_type == 0x01 && file_exists) // Body
+            else if (pkt_type == 0x01 && file_exists && fazzt_frame.size() >= 16) // Body, 16 byte header
             {
                 uint16_t part = fazzt_frame[9] << 8 | fazzt_frame[8];
                 if (part < files_in_progress[id].parts)
