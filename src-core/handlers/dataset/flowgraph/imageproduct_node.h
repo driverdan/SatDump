@@ -18,7 +18,7 @@ namespace satdump
 
         void process()
         {
-            outputs[0].ptr = products::loadProduct(product_path); //"/home/alan/Downloads/SatDump_NEWPRODS/metop_test/AVHRR/product.cbor");
+            outputs[0].ptr = products::loadProduct(product_path);
 
             has_run = true;
         }

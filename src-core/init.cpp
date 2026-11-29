@@ -219,7 +219,7 @@ namespace satdump
         // Init SuperNOVAS/CalCEPH. TODOREWORK, as we need to be able to dynamically load them!
         std::string de440_f = resources::getResourcePath("spice/de440s.bsp");
         const char *spice_kernels[] = {de440_f.c_str()};
-        t_calcephbin *de440 = calceph_open_array(1, spice_kernels); //// calceph_open("/home/alan/Downloads/de440s.bsp");
+        t_calcephbin *de440 = calceph_open_array(1, spice_kernels);
         if (!de440)
             logger->error(_("Could not open ephemeris data! NOVAS will not work!"));
         novas_use_calceph(de440);

@@ -128,7 +128,7 @@ int main(int argc, char *argv[])
         "/home/alan/Downloads/ahead_2025_261_01.epm.bsp",
         "/home/alan/Downloads/jwst_pred.bsp" //
     };
-    t_calcephbin *de440 = calceph_open_array(3, arrr); //// calceph_open("/home/alan/Downloads/de440s.bsp");
+    t_calcephbin *de440 = calceph_open_array(3, arrr);
     if (!de440)
     {
         fprintf(stderr, "ERROR! could not open ephemeris data\n");
