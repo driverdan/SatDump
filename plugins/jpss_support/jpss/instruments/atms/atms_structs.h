@@ -37,6 +37,22 @@ namespace jpss
         const int NUM_WARM_SAMPLES = 4;
         const int NUM_WARM_SCAN_PROFILES = 4;
 
+        // The calibration packet gives the warm and cold biases per band, not per channel.
+        // The 5 ATMS bands are, in frequency order: K (channel 1), Ka (2), V (3 to 15),
+        // W (16) and G (17 to 22). The packet is assumed to follow this order.
+        inline int channel_to_band(int ich) // ich is 0-based
+        {
+            if (ich == 0)
+                return 0; // K
+            if (ich == 1)
+                return 1; // Ka
+            if (ich < 15)
+                return 2; // V
+            if (ich == 15)
+                return 3; // W
+            return 4;     // G
+        }
+
         struct ATMSCalibPkt
         {
             double pamKav;

@@ -109,11 +109,13 @@ namespace jpss
 
             // Include biases to compute warm load, cold space temperatures
             // The warm bias can be from telemetry or from parameter input
-            double warm_bias = convCalData.warmBias[ich];
+            // Both biases are given per band (#109)
+            int band = channel_to_band(ich);
+            double warm_bias = convCalData.warmBias[band];
             double tw = warm_prt + warm_bias;
 
             // In radiance processing, cold space temperature is set to 2.73K
-            double cold_bias = convCalData.coldBias[ich];
+            double cold_bias = convCalData.coldBias[band];
             double tc = 2.73 + cold_bias;
 
             // get warmload radiance
