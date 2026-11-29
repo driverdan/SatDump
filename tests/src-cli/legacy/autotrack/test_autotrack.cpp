@@ -14,8 +14,8 @@
 // incomplete or its source is not found, so only complete configurations are used.
 //
 // The tracked satellite is in a polar orbit and the station is next to the north pole, so that
-// there is a pass on every orbit whenever the tests run. This matters: with no upcoming pass
-// at all the scheduler reads out of bounds (see #126). The satellite has no
+// there is a pass on every orbit whenever the tests run, and the scheduler engages. The
+// scheduler with no upcoming pass is tested in test_scheduler.cpp. The satellite has no
 // live or recorded downlink, so its passes start nothing.
 //
 // Everything in AutoTrackApp is private. What it does is observed through the log and through
