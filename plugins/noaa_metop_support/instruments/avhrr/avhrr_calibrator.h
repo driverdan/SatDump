@@ -56,7 +56,7 @@ namespace noaa_metop
 
         double compute(int channel, int /*pos_x*/, int pos_y, uint32_t px_val)
         {
-            if (channel > 5 || px_val == 0)
+            if (channel < 0 || channel > 5 || px_val == 0)
                 return CALIBRATION_INVALID_VALUE;
             if (channel < 3)
             {
