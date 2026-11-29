@@ -5,8 +5,10 @@
  * @brief Time-based task scheduler
  */
 
+#include <atomic>
 #include <condition_variable>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -39,28 +41,50 @@ namespace satdump
      * EventBus event struct, along with the last run time and the run interval. Only one task is
      * run at a time. By design, only one instance of this class is shared throughout the program.
      *
-     * @param running internal; should the task scheduler thread still be running
-     * @param needs_update internal; a task has just been added/removed
-     * @param scheduled_tasks a map of the scheduled task name as defined by the user,
-     *        and the associated ScheduledTask struct
+     * The state the thread uses is held in a shared State struct that the thread keeps a reference
+     * to, so the scheduler can be stopped, or even destroyed, from within one of its own tasks
+     * (e.g. a task calling exit()) without the thread touching freed memory afterwards.
+     *
+     * @param st internal; state shared with the thread (see State)
      * @param task_thread the std::thread that runs scheduled tasks
-     * @param task_mtx a mutex to protect the scheduled_tasks map from cross-thread operation
-     * @param cv a condition_variable that controls waiting for a task in the task_thread
      */
     class TaskScheduler
     {
     private:
-        bool running = true;
-        bool needs_update = false;
-        std::map<std::string, ScheduledTask> scheduled_tasks;
+        /**
+         * @brief State shared between the scheduler and its thread
+         *
+         * @param running should the task scheduler thread still be running
+         * @param needs_update a task has just been added/removed
+         * @param scheduled_tasks a map of the scheduled task name as defined by the user,
+         *        and the associated ScheduledTask struct
+         * @param task_mtx a mutex to protect the scheduled_tasks map from cross-thread operation.
+         *        The thread holds it while it runs a task
+         * @param cv a condition_variable that controls waiting for a task in the task_thread
+         * @param thread_id id of the thread, stored by the thread itself before it runs any task
+         */
+        struct State
+        {
+            std::atomic<bool> running = true;
+            std::atomic<std::thread::id> thread_id;
+            bool needs_update = false;
+            std::map<std::string, ScheduledTask> scheduled_tasks;
+            std::mutex task_mtx;
+            std::condition_variable cv;
+        };
+
+        std::shared_ptr<State> st = std::make_shared<State>();
         std::thread task_thread;
-        std::mutex task_mtx;
-        std::condition_variable cv;
 
         /**
          * @brief The function to run within task_thread
          */
-        void thread_func();
+        static void thread_func(std::shared_ptr<State> st);
+
+        /**
+         * @brief Whether this is called from task_thread, i.e. from within a task
+         */
+        bool on_task_thread() const;
 
     public:
         TaskScheduler();
@@ -82,13 +106,13 @@ namespace satdump
         {
             // Add Task
             {
-                std::lock_guard<std::mutex> lock(task_mtx);
-                scheduled_tasks[task_name] = {evt, typeid(T).name(), last_run, run_interval};
-                needs_update = true;
+                std::lock_guard<std::mutex> lock(st->task_mtx);
+                st->scheduled_tasks[task_name] = {evt, typeid(T).name(), last_run, run_interval};
+                st->needs_update = true;
             }
 
             // Notify thread
-            cv.notify_one();
+            st->cv.notify_one();
         }
 
         /**
@@ -101,15 +125,25 @@ namespace satdump
         {
             // Delete Task
             {
-                std::lock_guard<std::mutex> lock(task_mtx);
-                scheduled_tasks.erase(task_name);
-                needs_update = true;
+                std::lock_guard<std::mutex> lock(st->task_mtx);
+                st->scheduled_tasks.erase(task_name);
+                st->needs_update = true;
             }
 
             // Notify thread
-            cv.notify_one();
+            st->cv.notify_one();
         }
 
         void start_thread();
+
+        /**
+         * @brief Stop the task scheduler thread. Once stopped, no task will run again,
+         * and the scheduler cannot be started again.
+         *
+         * Called from another thread, this waits for the task in progress (if any) to return,
+         * and for the thread to exit. Called from within a task, it returns at once, and the
+         * thread exits once the task returns. Safe to call any number of times, from any thread.
+         */
+        void stop();
     };
 } // namespace satdump

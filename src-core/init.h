@@ -14,6 +14,16 @@ namespace satdump
     SATDUMP_DLL extern std::string tle_file_override;
     SATDUMP_DLL extern bool tle_do_update_on_init;
     void initSatDump(bool is_gui = false);
+
+    /**
+     * @brief Shut SatDump down: abort HTTP requests (see http_abort_all()),
+     * and stop the task scheduler, waiting for the task in progress.
+     *
+     * initSatDump() registers it with atexit(), so it also runs on exit()
+     * and when returning from main(). Only the first call does anything.
+     * This is one-way: HTTP requests keep failing and the scheduler is gone
+     * afterwards, so SatDump cannot be initialized again in the same process.
+     */
     void exitSatDump();
 
     struct StyleOrUINeedUpdateEvent

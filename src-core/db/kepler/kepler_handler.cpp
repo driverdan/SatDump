@@ -4,6 +4,7 @@
 #include "logger.h"
 #include "nlohmann/json_utils.h"
 #include "utils/format.h"
+#include "utils/http.h"
 #include "utils/string.h"
 #include "utils/time.h"
 #include <string>
@@ -91,9 +92,15 @@ namespace satdump
         std::vector<int> norads_to_fetch = satdump_cfg.main_cfg["kepler_settings"]["norads_to_fetch"].get<std::vector<int>>();
         std::vector<std::string> urls_to_fetch = satdump_cfg.main_cfg["kepler_settings"]["urls_to_fetch"].get<std::vector<std::string>>();
 
+        bool fetched_any = false;
+
         for (auto &url_str : urls_to_fetch)
         {
+            if (http_is_aborted()) // Exiting, every request would fail
+                break;
+
             auto keps = tryFetchOMMFileFromURL(url_str);
+            fetched_any |= !keps.empty();
 
             h->tr_begin();
             for (auto &t : keps)
@@ -103,7 +110,11 @@ namespace satdump
 
         for (int norad : norads_to_fetch)
         {
+            if (http_is_aborted()) // Exiting, every request would fail
+                break;
+
             auto tles = tryFetchSingleOMMwithNorad(norad);
+            fetched_any |= !tles.empty();
             if (tles.size() == 1)
                 putKepler(tles[0]);
             else
@@ -139,6 +150,19 @@ namespace satdump
                 h->tr_end();
             }
         }*/
+
+        // Not recording the update time, so the update is tried again at the next start instead of
+        // one whole update interval later. Also when exiting, which may have aborted the last request
+        if (http_is_aborted())
+        {
+            logger->warn("Kepler update interrupted, as SatDump is exiting");
+            return;
+        }
+        if (!fetched_any && (urls_to_fetch.size() > 0 || norads_to_fetch.size() > 0))
+        {
+            logger->error("Kepler update failed, nothing could be fetched!");
+            return;
+        }
 
         // Update last update timestamp & other stuff
         h->set_meta("kepler_last_updated", std::to_string(time(0)));
