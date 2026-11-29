@@ -30,9 +30,8 @@ namespace
         return std::make_shared<Depunc78>();
     }
 
-    // The lock search decodes past the end of the depunctured test data, into the never written tail of a
-    // member buffer (see #143), so which branch locks depends on leftover memory. Build the
-    // decoder over memory filled with erasures (128) to make that tail neutral and deterministic.
+    // Builds the decoder over memory filled with `fill`, so that a member read before it is written
+    // holds a known value instead of whatever the previous tests left there
     test_helpers::Prefilled<viterbi::Viterbi_Depunc> makeViterbi(const std::string &rate, int max_outsync, uint8_t fill = 128)
     {
         return test_helpers::makePrefilled<viterbi::Viterbi_Depunc>(fill, makeDepunc(rate), THRESHOLD, max_outsync, BUFFER);
@@ -199,4 +198,30 @@ TEST_CASE("Viterbi_Depunc ber() before a lock is the best BER of every tested br
     CHECK(vit.work(in.data(), BUFFER, out.data()) == 0);
     CHECK(vit.getState() == 0);
     CHECK(vit.ber() < 0.05f); // Wrong branches are around 0.2
+}
+
+TEST_CASE("Viterbi_Depunc lock search does not depend on leftover memory", "[common][codings][viterbi]")
+{
+    // The lock search decodes a full frame, longer than the depunctured test data. The tail of that
+    // frame used to be whatever the member buffer held, so with leftover memory that is not erasures
+    // a clean stream could lock onto a wrong branch, for example inverted (#143)
+    auto rate = GENERATE(Rate{"2/3", "10", "11", 2.0 / 3.0}, Rate{"3/4", "101", "110", 3.0 / 4.0}, Rate{"5/6", "10101", "11010", 5.0 / 6.0}, Rate{"7/8", "1000101", "1111010", 7.0 / 8.0});
+    uint8_t fill = GENERATE(uint8_t(0x00), uint8_t(0x01), uint8_t(0x7f), uint8_t(0xff));
+    INFO("rate " << rate.name << ", fill " << int(fill));
+
+    const int buffers = 3;
+    std::vector<uint8_t> bits = randomBits(BUFFER * buffers, 6);
+    std::vector<int8_t> stream = encodePunctured(bits, rate);
+
+    auto refp = makeViterbi(rate.name, 5, 128);
+    auto vitp = makeViterbi(rate.name, 5, fill);
+    std::vector<uint8_t> expected = run(*refp, stream, 0, buffers);
+    std::vector<uint8_t> decoded = run(*vitp, stream, 0, buffers);
+
+    CHECK(vitp->getState() == 1);
+    CHECK(vitp->ber() == refp->ber());
+    CHECK_FALSE(vitp->getshift());
+    REQUIRE(!decoded.empty());
+    CHECK(decoded == expected);
+    CHECK(errorsAt(decoded, bits, 0, 0) == 0);
 }

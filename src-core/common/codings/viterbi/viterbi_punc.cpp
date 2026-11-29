@@ -75,7 +75,11 @@ namespace viterbi
                         if (lenp % 2)
                             lenp--;
 
-                        cc_decoder_ber.work(ber_depunc_buffer, ber_decoded_buffer, lenp);      // Decode....
+                        // The decoder always runs over a full frame, which is longer than the depunctured
+                        // test data. Fill the rest with erasures so that it does not decode leftover memory
+                        memset(ber_depunc_buffer + lenp, 128, sizeof(ber_depunc_buffer) - lenp);
+
+                        cc_decoder_ber.work(ber_depunc_buffer, ber_decoded_buffer);            // Decode....
                         cc_encoder_ber.work(ber_decoded_buffer, ber_encoded_buffer, lenp / 2); // ....then reencode for comparison
 
                         test_bit_len = lenp;
