@@ -94,7 +94,7 @@ namespace satdump
                 }
 
             public:
-                IOInfo(std::string id, bool forward_terminator, double f = 0, double b = 0, double d = 0) : id(id), forward_terminator(forward_terminator), frequency(f), bandwidth(b), decimation(d) {}
+                IOInfo(std::string id, bool forward_terminator, double f = 0, double b = 0, int d = 1) : id(id), forward_terminator(forward_terminator), frequency(f), bandwidth(b), decimation(d < 1 ? 1 : d) {}
             };
 
         private:
@@ -322,7 +322,7 @@ namespace satdump
                     auto &i = *((IOInfo *)o.blkdata.get());
                     if (i.id == id)
                     {
-                        i.decimation = dec;
+                        i.decimation = dec < 1 ? 1 : dec;
                     }
                 }
             }

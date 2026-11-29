@@ -96,9 +96,16 @@ TEST_CASE("ndsp FFTDDCBlock configuration and VFO management", "[dsp][ddc][fft_d
     CHECK(ddc.get_vfo_freq("b") == 136.7e6);
     CHECK(ddc.get_vfo_bandwidth("b") == 10e3);
     CHECK(ddc.get_vfo_dec("b") == 3);
-    // Decimation is clamped to 1 through the config (but not through set_vfo_dec)
+    // Decimation is clamped to 1 through the config and through set_vfo_dec
     CHECK(ddc.set_cfg("output_1_dec", 0) == Block::RES_OK);
     CHECK(ddc.get_vfo_dec("b") == 1);
+    ddc.set_vfo_dec("b", 0);
+    CHECK(ddc.get_vfo_dec("b") == 1);
+    ddc.set_vfo_dec("b", -5);
+    CHECK(ddc.get_vfo_dec("b") == 1);
+    ddc.add_output("c", 137e6, 10e3, 0);
+    CHECK(ddc.get_vfo_dec("c") == 1);
+    ddc.del_output("c", false);
 
     ddc.set_vfo_bandwidth("a", 12e3);
     CHECK(ddc.get_cfg("output_0_bw") == 12e3);
@@ -111,4 +118,29 @@ TEST_CASE("ndsp FFTDDCBlock configuration and VFO management", "[dsp][ddc][fft_d
     CHECK(ddc.get_output_by_id("b").name == "b");
     CHECK_THROWS(ddc.set_cfg("nope", 1));
     CHECK_THROWS(ddc.get_cfg("nope"));
+}
+
+TEST_CASE("ndsp FFTDDCBlock outputs created through noutputs default to decimation 1", "[dsp][ddc][fft_ddc]")
+{
+    const double fs = 1e6, cf = 0;
+    auto ddc = std::make_shared<FFTDDCBlock>();
+    REQUIRE(ndsp_sig_test::setAll(*ddc, {{"frequency", cf}, {"samplerate", fs}}) == Block::RES_OK);
+    CHECK(ddc->set_cfg("noutputs", 1) == Block::RES_IOUPD);
+    REQUIRE(ddc->get_outputs().size() == 1);
+    CHECK(ddc->get_cfg("output_0_dec") == 1);
+    CHECK(ddc->get_vfo_dec("1") == 1);
+
+    // Tuning the VFO makes work() process it, which divided by the decimation (SIGFPE with 0)
+    CHECK(ddc->set_cfg("output_0_freq", 100e3) == Block::RES_OK);
+    CHECK(ddc->set_cfg("output_0_bw", 40e3) == Block::RES_OK);
+
+    const size_t n = 60000;
+    auto in = ndsp_sig_test::complexTone(n, hzToRadF(105e3, fs));
+    auto r = ndsp_sig_test::runBlock<complex_t, complex_t>(ddc, in, ndsp_sig_test::chunked(10000));
+    REQUIRE(r.completed);
+    auto &out = r.output();
+    // Not decimated: every processed input sample comes out
+    REQUIRE(out.size() > 20000);
+    CHECK(out.size() <= n);
+    CHECK(ndsp_sig_test::estimateFreq(out, 10000, out.size()) == Approx(hzToRadF(5e3, fs)).epsilon(1e-3));
 }
