@@ -1,6 +1,7 @@
 #include "jpss_support/jpss/instruments/atms/atms_calibrator.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 using Catch::Matchers::WithinRel;
@@ -18,11 +19,13 @@ namespace
     //   #96, hence the extra count on one of the 4 samples),
     // - no warm or cold bias, the band correction is the identity, no beam efficiency
     //   correction and no scan bias.
-    // Only channels 1 to 5 are used: warmBias and coldBias are indexed by channel, and have 5
-    // entries (#109).
+    // The KAV (channels 1 to 15) and WG (16 to 22) warm loads and shelves read the same, so every
+    // channel calibrates to the same value.
     struct Options
     {
         int ich = 0; // 0-based channel
+        double warm_bias[NUM_ATMS_BANDS] = {};
+        double cold_bias[NUM_ATMS_BANDS] = {};
         double emissivity = 0;
         bool use_quadratic_term = true;
         int map_rc = 2;       // mapRc entry for the redundancy configuration of the scan
@@ -39,13 +42,26 @@ namespace
             prt[0] = 1000;
             prt[1] = 0.00385;
         }
+        for (auto &prt : cal.prtCoeffWg)
+        {
+            prt[0] = 1000;
+            prt[1] = 0.00385;
+        }
         for (auto &prt : cal.prtCoeffShelf)
         {
             prt[0] = 1000;
             prt[1] = 0.00385;
         }
         if (!o.shelf_ok)
+        {
             cal.prtCoeffShelf[1][0] = 0; // R0 = 0 marks a bad PRT
+            cal.prtCoeffShelf[3][0] = 0;
+        }
+        for (int b = 0; b < NUM_ATMS_BANDS; b++)
+        {
+            cal.warmBias[b] = o.warm_bias[b];
+            cal.coldBias[b] = o.cold_bias[b];
+        }
         cal.valid = true;
 
         // R = pam * counts / pam_counts = 2000 * 5385 / 10000 = 1077 ohm
@@ -53,10 +69,15 @@ namespace
         for (auto &prt : hot.kavPrt)
             prt = 5385;
         hot.kavPamCounts = 10000;
+        for (auto &prt : hot.wqPrt)
+            prt = 5385;
+        hot.wgPamCounts = 10000;
         hot.valid = true;
 
         ATMSHealtStatusPkt eng = {};
+        eng.data[25] = 5385; // WG shelf PRTs
         eng.data[26] = 5385; // KKA shelf PRT
+        eng.data[27] = 5385;
         eng.data[28] = 5385; // V shelf PRT
         eng.data[45] = 0;    // PRT offset counts
         eng.data[72] = 2;    // Redundancy configuration 2 through mapRc, index 1
@@ -190,4 +211,43 @@ TEST_CASE("JpssATMSCalibrator skips the temperature dependent corrections withou
         // Tb 104.1890 K
         CHECK_THAT(calibrate(o), WithinRel(5.406125784286e-04, 1e-9));
     }
+}
+
+TEST_CASE("JpssATMSCalibrator calibrates every channel", "[plugins][jpss_support][atms]")
+{
+    Options o;
+    o.ich = GENERATE(Catch::Generators::range(0, NUM_CHANNELS));
+    CAPTURE(o.ich + 1);
+    CHECK_THAT(calibrate(o), WithinRel(5.390060203803e-04, 1e-9));
+}
+
+TEST_CASE("ATMS channels map to their band", "[plugins][jpss_support][atms]")
+{
+    // K, Ka, V, W, G
+    const int expected[NUM_CHANNELS] = {0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 4, 4, 4, 4, 4, 4};
+    for (int ich = 0; ich < NUM_CHANNELS; ich++)
+    {
+        CAPTURE(ich + 1);
+        CHECK(channel_to_band(ich) == expected[ich]);
+    }
+}
+
+// The warm and cold biases are given per band (#109). Each channel uses the biases of its band
+// only: those of the other bands are set to values that would move the result far away.
+TEST_CASE("JpssATMSCalibrator applies the warm and cold biases of the channel's band", "[plugins][jpss_support][atms]")
+{
+    Options o;
+    o.use_quadratic_term = false;
+    o.ich = GENERATE(Catch::Generators::range(0, NUM_CHANNELS));
+    CAPTURE(o.ich + 1);
+
+    int band = channel_to_band(o.ich);
+    for (int b = 0; b < NUM_ATMS_BANDS; b++)
+    {
+        o.warm_bias[b] = b == band ? -0.5 : 20;
+        o.cold_bias[b] = b == band ? 1.0 : 30;
+    }
+
+    // Linear calibration with Tw = 293.15 - 0.5 K and Tc = 2.73 + 1.0 K
+    CHECK_THAT(calibrate(o), WithinRel(5.441654308207e-04, 1e-9));
 }
