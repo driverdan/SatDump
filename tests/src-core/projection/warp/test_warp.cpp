@@ -353,6 +353,27 @@ TEST_CASE("performSmartWarp matches the single-segment ImageWarper result", "[pr
     checkWarpedGradient(res, 3, true);
 }
 
+// Issue #173: without output_rgba, compositing read and wrote channel 3 (and for grayscale,
+// channels 1 and 2) of 1- and 3-channel images, out of bounds
+TEST_CASE("performSmartWarp keeps the input channels without output_rgba", "[projection][warp][smart_warp]")
+{
+    CpuOnlyWarpGuard cpu_only;
+
+    for (int channels : {1, 3})
+    {
+        INFO(channels << " channels");
+        satdump::image::Image img = gradientImage(IW, IH, channels);
+        satdump::warp::WarpOperation op;
+        op.input_image = &img;
+        op.ground_control_points = affineGcps(IW, IH, LON0, LAT0, RES, 3);
+        op.output_width = 720;
+        op.output_height = 360;
+        op.output_rgba = false;
+        auto res = satdump::warp::performSmartWarp(op);
+        checkWarpedGradient(res, channels, false);
+    }
+}
+
 // Issue #216: with two cuts the rows between them were never warped, and with three or more
 // the middle segments ran to the end of the image and drew over the later blocks
 TEST_CASE("performSmartWarp warps every segment between cuts", "[projection][warp][smart_warp]")
