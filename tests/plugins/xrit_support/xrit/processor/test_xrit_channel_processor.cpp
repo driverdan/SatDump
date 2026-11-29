@@ -1,8 +1,11 @@
 #include "cli_test_helpers.h"
+#include "image/io.h"
 #include "xrit_support/xrit/identify.h"
 #include "xrit_support/xrit/processor/xrit_channel_processor.h"
 #include "xrit_support/xrit_test_helpers.h"
 #include <catch2/catch_test_macros.hpp>
+#include <filesystem>
+#include <vector>
 
 using namespace xrit_test;
 namespace xr = satdump::xrit;
@@ -55,4 +58,54 @@ TEST_CASE("XRITChannelProcessor drops a segment of an image too large to allocat
     CHECK(image.image.width() == 16);
     CHECK(image.image.height() == 4);
     CHECK(image.image.get(0) == 7);
+}
+
+TEST_CASE("XRITChannelProcessor writes a channel to disk before making the composites that use it", "[plugins][xrit_support][xrit_channel_processor]")
+{
+    // Composites lazyload their channels from disk. The new channel used to be written only
+    // after they were made, so a composite using it was made without it (#481)
+    test_helpers::TempDir res("xrit_composites_res");
+    test_helpers::CwdGuard cwd(res.path);
+    std::filesystem::create_directories(res.path / "resources" / "instrument_cfgs" / "common");
+    test_helpers::writeFile(res.file("resources/instrument_cfgs/seviri.json"), R"({
+        "name": "Unit SEVIRI",
+        "presets": [ { "name": "Unit Channel 1", "expression": "ch1", "autogen": true } ]
+    })");
+
+    test_helpers::ConfigGuard cfg;
+    test_helpers::TempDir out("xrit_composites_out");
+    satdump::satdump_cfg.main_cfg["satdump_general"]["auto_process_products"]["value"] = true;
+    satdump::satdump_cfg.main_cfg["satdump_general"]["image_format"]["value"] = "png";
+    satdump::satdump_cfg.main_cfg["satdump_directories"]["default_image_output_directory"]["value"] = out.str();
+    satdump::satdump_cfg.main_cfg["satdump_directories"]["image_filename_template"]["value"] = "$c";
+
+    xr::XRITChannelProcessor processor;
+    processor.directory = out.str();
+
+    cli_test::LogCapture log;
+    auto segment = msgSegment(16, 4, 1, 1, 1);
+    auto info = xr::identifyXRITFIle(segment);
+    REQUIRE_NOTHROW(processor.push(info, segment));
+    INFO(log.dump());
+    CHECK_FALSE(log.contains("does not exist", slog::LOG_ERROR));
+
+    // The channel and the composite, both in the product directory
+    std::vector<std::filesystem::path> channel, composite;
+    for (auto &e : std::filesystem::recursive_directory_iterator(out.path))
+    {
+        std::string name = e.path().filename().string();
+        if (name.find("Unit_Channel_1") != std::string::npos)
+            composite.push_back(e.path());
+        else if (e.path().extension() == ".png")
+            channel.push_back(e.path());
+    }
+    REQUIRE(channel.size() == 1);
+    REQUIRE(composite.size() == 1);
+    CHECK(composite[0].parent_path() == channel[0].parent_path());
+
+    satdump::image::Image img;
+    satdump::image::load_img(img, composite[0].string());
+    REQUIRE(img.width() == 16);
+    REQUIRE(img.height() == 4);
+    CHECK(img.get(0) != 0); // Made from the channel's data, every pixel of which is 7
 }
