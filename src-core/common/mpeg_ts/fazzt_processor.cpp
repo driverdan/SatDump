@@ -51,6 +51,10 @@ namespace fazzt
 
                     if (files_in_progress.count(id) > 0)
                     {
+                        // A repeated head may give a different part count, so resize the buffers
+                        // to match it. Parts already received are kept.
+                        files_in_progress[id].data.resize(parts * PAYLOAD_SIZE);
+                        files_in_progress[id].has_parts.resize(parts, false);
                         files_in_progress[id].size = length;
                         files_in_progress[id].parts = parts;
                         files_in_progress[id].name = filename;
