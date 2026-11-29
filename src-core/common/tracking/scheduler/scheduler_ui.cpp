@@ -1,5 +1,6 @@
 #include "init.h"
 #define NOMINMAX
+#include <algorithm>
 #include <cmath>
 
 #include "common/dsp_source_sink/format_notated.h"
@@ -472,8 +473,9 @@ namespace satdump
                     }
                 }
 
+                // The last block ends at the image height, so draw its bottom separator on the last row (#510)
                 img.draw_line(0, thsat_ys, d_pplot_size - 1, thsat_ys, color_gray);
-                img.draw_line(0, thsat_ye, d_pplot_size - 1, thsat_ye, color_gray);
+                img.draw_line(0, std::min(thsat_ye, d_pplot_height - 1), d_pplot_size - 1, std::min(thsat_ye, d_pplot_height - 1), color_gray);
 
                 if (autotrack_engaged)
                 {
@@ -484,12 +486,15 @@ namespace satdump
                             double cpass_xs = ((cpass.aos_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
                             double cpass_xe = ((cpass.los_time - curr_time) / (12.0 * 3600.0)) * d_pplot_size;
 
+                            // Unlike the filled block above, the outline draws on both of its x edges,
+                            // so they must be inside the image. A pass that starts at or after the right
+                            // edge has nothing to show (#510)
+                            if (cpass_xs >= d_pplot_size)
+                                continue;
                             if (cpass_xs < 0)
                                 cpass_xs = 0;
-                            if (cpass_xe > d_pplot_size)
-                                cpass_xe = d_pplot_size;
-                            if (cpass_xs > d_pplot_size)
-                                cpass_xs = d_pplot_size;
+                            if (cpass_xe > d_pplot_size - 1)
+                                cpass_xe = d_pplot_size - 1;
 
                             img.draw_rectangle(cpass_xs, thsat_ys, cpass_xe, thsat_ye - 1, color_white, false);
                         }

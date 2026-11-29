@@ -4,6 +4,7 @@
 #include "helpers/kepler_db.h"
 #include "helpers/satdump_guards.h"
 #include "helpers/wait.h"
+#include "image/image.h"
 #include "pipeline/pipeline_test_helpers.h"
 #include "utils/time.h"
 #include <atomic>
@@ -237,4 +238,72 @@ TEST_CASE("AutoTrackScheduler keeps running once no pass is left after a LOS", "
     CHECK(env.count("los_event") == 1);
     for (auto &c : env.recorded())
         CHECK(c.pass.norad == GEO_NORAD);
+}
+
+// The geostationary pass spans the whole 12 hours window, so its block runs to the right edge of
+// the image, and with a single satellite the block also ends on the last row. The bottom separator
+// and the right edge of the selected pass outline used to be drawn one pixel outside the image,
+// past the end of its buffer (#510)
+TEST_CASE("AutoTrackScheduler draws the schedule image inside its bounds", "[common][tracking][scheduler]")
+{
+    bool engaged = GENERATE(false, true);
+    INFO("engaged " << engaged);
+
+    SchedulerEnv env;
+    satdump::AutoTrackScheduler scheduler;
+    env.setup(scheduler, false);
+    scheduler.setQTH(env.visible_lon, 0, 0);
+
+    double now = satdump::getTime();
+    scheduler.setEngaged(engaged, now);
+    REQUIRE(scheduler.getEngaged() == engaged);
+
+    const int width = 512;
+    satdump::image::Image img = scheduler.getScheduleImage(width, now);
+    REQUIRE(img.width() == (size_t)width);
+    REQUIRE(img.height() == 20);
+    REQUIRE(img.channels() == 3);
+
+    // Not engaged, the gray bottom separator is on the last row. Engaged, the white outline of
+    // the selected pass is drawn over it.
+    for (int c = 0; c < 3; c++)
+        CHECK(img.get(c, width / 2, img.height() - 1) == (engaged ? 255 : 100));
+
+    // The right edge of the outline is on the last column. Rows below the hour labels at the top.
+    if (engaged)
+    {
+        for (size_t y = 14; y < img.height() - 1; y++)
+            for (int c = 0; c < 3; c++)
+            {
+                INFO("y " << y << " channel " << c);
+                CHECK(img.get(c, width - 1, y) == 255);
+            }
+    }
+}
+
+// Drawn as of 12 hours before the pass, the selected pass starts exactly on the right edge of the
+// image. Its outline used to be drawn there, one pixel outside the image (#510)
+TEST_CASE("AutoTrackScheduler leaves a pass starting after the schedule image out", "[common][tracking][scheduler]")
+{
+    SchedulerEnv env;
+    satdump::AutoTrackScheduler scheduler;
+    env.setup(scheduler, false);
+    scheduler.setQTH(env.visible_lon, 0, 0);
+
+    double now = satdump::getTime();
+    scheduler.setEngaged(true, now);
+    REQUIRE(scheduler.getEngaged());
+
+    const int width = 512;
+    satdump::image::Image img = scheduler.getScheduleImage(width, now - 12 * 3600);
+    REQUIRE(img.width() == (size_t)width);
+    REQUIRE(img.height() == 20);
+
+    // Neither the pass nor its outline is drawn, only the separators
+    for (size_t y = 14; y < img.height() - 1; y++)
+        for (int c = 0; c < 3; c++)
+        {
+            INFO("y " << y << " channel " << c);
+            CHECK(img.get(c, width - 1, y) == 0);
+        }
 }
