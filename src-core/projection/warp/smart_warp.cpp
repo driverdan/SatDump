@@ -375,21 +375,36 @@ namespace satdump
                     int width = std::min<int>(result.output_image.width(), x2 + result2.output_image.width()) - x2;
                     int height = std::min<int>(result.output_image.height(), y2 + result2.output_image.height()) - y2;
 
-                    if (result2.output_image.channels() == result.output_image.channels())
+                    // Only 4-channel images have an alpha channel. Without one, a pixel the
+                    // segment warp did not cover is 0 in every channel, so a pixel counts as
+                    // covered if any channel is non-zero. Limitation: a black pixel (0 in every
+                    // channel) that the segment did cover looks uncovered, so it does not
+                    // overwrite an earlier segment's pixel at the same place. A real fix needs
+                    // a coverage mask from ImageWarper. With output_rgba (as the reprojector
+                    // uses) the warp sets alpha on every sampled pixel, so this does not apply.
+                    const int nch = result2.output_image.channels();
+                    const bool has_alpha = nch == 4;
+
+                    if (nch == result.output_image.channels())
 #pragma omp parallel for
                         for (int x = 0; x < width; x++)
                             for (int y = 0; y < height; y++)
                                 if (y + y2 >= 0 && x + x2 >= 0)
-                                    if (result2.output_image.get(3, y * result2.output_image.width() + x) > 0)
-                                    {
-                                        for (int ch = 0; ch < 3; ch++)
-                                            result.output_image.set(ch, (y + y2) * result.output_image.width() + x + x2, result2.output_image.get(ch, y * result2.output_image.width() + x));
+                                {
+                                    size_t src = y * result2.output_image.width() + x;
+                                    size_t dst = (y + y2) * result.output_image.width() + x + x2;
 
-                                        if (result2.output_image.channels() == 4)
-                                            result.output_image.set(3, (y + y2) * result.output_image.width() + x + x2, result2.output_image.get(3, y * result2.output_image.width() + x));
-                                        else
-                                            result.output_image.set(3, (y + y2) * result.output_image.width() + x + x2, 65535);
-                                    }
+                                    bool covered = false;
+                                    if (has_alpha)
+                                        covered = result2.output_image.get(3, src) > 0;
+                                    else
+                                        for (int ch = 0; ch < nch && !covered; ch++)
+                                            covered = result2.output_image.get(ch, src) > 0;
+
+                                    if (covered)
+                                        for (int ch = 0; ch < nch; ch++)
+                                            result.output_image.set(ch, dst, result2.output_image.get(ch, src));
+                                }
                 }
 
                 scnt++;

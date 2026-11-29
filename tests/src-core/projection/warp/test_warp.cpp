@@ -182,11 +182,15 @@ namespace
     }
 
     // Checks that every block is warped to its own place with the right values, and that
-    // nothing is drawn outside the blocks. Expects an RGBA warp of a 1-channel gradientImage().
-    void checkWarpedBlocks(satdump::warp::WarpResult &res, int nblocks)
+    // nothing is drawn outside the blocks. Expects a warp of a 1-channel gradientImage(), RGBA
+    // or not. Without alpha, a pixel is covered when it is non-zero (the gradient is non-zero
+    // wherever the warp samples it).
+    void checkWarpedBlocks(satdump::warp::WarpResult &res, int nblocks, bool rgba = true)
     {
         auto &out = res.output_image;
-        REQUIRE(out.channels() == 4);
+        REQUIRE(out.channels() == (rgba ? 4 : 1));
+        const int color_channels = rgba ? 3 : 1;
+        auto covered_at = [&](size_t x, size_t y) { return out.get(rgba ? 3 : 0, x, y) != 0; };
 
         std::vector<int> covered(nblocks, 0);
         int stray = 0;
@@ -206,18 +210,18 @@ namespace
                 }
                 if (block == -1)
                 {
-                    if (out.get(3, x, y) != 0)
+                    if (covered_at(x, y))
                         stray++;
                     continue;
                 }
-                if (out.get(3, x, y) == 0)
+                if (!covered_at(x, y))
                     continue;
                 covered[block]++;
                 // Past the last pixel centre the value depends on the image's edge handling
                 if (xx > IW - 1 || yy > IH - 1)
                     continue;
                 INFO("x=" << x << " y=" << y << " block " << block << " samples input " << xx << ", " << yy);
-                for (int c = 0; c < 3; c++)
+                for (int c = 0; c < color_channels; c++)
                     CHECK(std::abs(out.get(c, x, y) - (1000 * xx + 100 * (yy + IH * block))) <= 2);
             }
         }
@@ -353,26 +357,49 @@ TEST_CASE("performSmartWarp matches the single-segment ImageWarper result", "[pr
     checkWarpedGradient(res, 3, true);
 }
 
+// Issue #173: without output_rgba, compositing read and wrote channel 3 (and for grayscale,
+// channels 1 and 2) of 1- and 3-channel images, out of bounds
+TEST_CASE("performSmartWarp keeps the input channels without output_rgba", "[projection][warp][smart_warp]")
+{
+    CpuOnlyWarpGuard cpu_only;
+
+    for (int channels : {1, 3})
+    {
+        INFO(channels << " channels");
+        satdump::image::Image img = gradientImage(IW, IH, channels);
+        satdump::warp::WarpOperation op;
+        op.input_image = &img;
+        op.ground_control_points = affineGcps(IW, IH, LON0, LAT0, RES, 3);
+        op.output_width = 720;
+        op.output_height = 360;
+        op.output_rgba = false;
+        auto res = satdump::warp::performSmartWarp(op);
+        checkWarpedGradient(res, channels, false);
+    }
+}
+
 // Issue #216: with two cuts the rows between them were never warped, and with three or more
 // the middle segments ran to the end of the image and drew over the later blocks
 TEST_CASE("performSmartWarp warps every segment between cuts", "[projection][warp][smart_warp]")
 {
     CpuOnlyWarpGuard cpu_only;
 
-    for (int nblocks : {2, 3, 4})
-    {
-        INFO(nblocks - 1 << " cuts");
-        satdump::image::Image img = gradientImage(IW, IH * nblocks, 1);
-        satdump::warp::WarpOperation op;
-        op.input_image = &img;
-        op.ground_control_points = blockGcps(nblocks);
-        op.output_width = 720;
-        op.output_height = 360;
-        op.output_rgba = true;
-        float progress = 0;
-        auto res = satdump::warp::performSmartWarp(op, &progress);
-        checkWarpedBlocks(res, nblocks);
-    }
+    // Issue #173: also without output_rgba, where the segments have no alpha channel
+    for (bool rgba : {true, false})
+        for (int nblocks : {2, 3, 4})
+        {
+            INFO(nblocks - 1 << " cuts, rgba " << rgba);
+            satdump::image::Image img = gradientImage(IW, IH * nblocks, 1);
+            satdump::warp::WarpOperation op;
+            op.input_image = &img;
+            op.ground_control_points = blockGcps(nblocks);
+            op.output_width = 720;
+            op.output_height = 360;
+            op.output_rgba = rgba;
+            float progress = 0;
+            auto res = satdump::warp::performSmartWarp(op, &progress);
+            checkWarpedBlocks(res, nblocks, rgba);
+        }
 }
 
 #endif
