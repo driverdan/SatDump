@@ -52,6 +52,67 @@ namespace satdump
                 line[i] = wide_line[i] >> shift;
         }
 
+        // Line buffers of decode_jpeg_l. Kept out of the function calling
+        // setjmp, as its local variables modified after setjmp are
+        // indeterminate after the longjmp
+        struct jpeg_load_state
+        {
+            std::vector<unsigned char> line;
+            std::vector<unsigned short> wide_line; // For data of more than 8 bits
+        };
+
+        // Decodes from fp if set, else from buffer, into img. Returns false on
+        // a fatal libjpeg error, img then holds the lines decoded so far if
+        // decoding had started. The caller destroys cinfo in both cases
+        static bool decode_jpeg_l(jpeg_decompress_struct &cinfo, jpeg_error_struct_l &jerr, FILE *fp, uint8_t *buffer, int size, Image &img, jpeg_load_state &st)
+        {
+            if (setjmp(jerr.setjmp_buffer))
+                return false;
+
+            jpeg_create_decompress(&cinfo);
+
+            // Parse and start decompressing
+            if (fp)
+                jpeg_stdio_src(&cinfo, fp);
+            else
+                jpeg_mem_src(&cinfo, buffer, size);
+            jpeg_read_header(&cinfo, FALSE);
+            jpeg_start_decompress(&cinfo);
+
+            // Init output buffer
+            st.line.resize(cinfo.image_width * cinfo.num_components);
+            st.wide_line.resize(cinfo.image_width * cinfo.num_components);
+
+            // Init SatDump image
+            img.init(8, cinfo.image_width, cinfo.image_height, cinfo.num_components);
+
+            // Decompress
+            while (cinfo.output_scanline < cinfo.output_height)
+            {
+                read_scanline_8bit(&cinfo, st.line.data(), st.wide_line.data());
+                for (int i = 0; i < (int)cinfo.image_width; i++)
+                    for (int c = 0; c < cinfo.num_components; c++)
+                        img.set(c, ((cinfo.output_scanline - 1) * cinfo.image_width) + i, st.line[i * cinfo.num_components + c]);
+            }
+
+            jpeg_finish_decompress(&cinfo);
+            return true;
+        }
+
+        // Huge thanks to https://gist.github.com/PhirePhly/3080633
+        static void load_jpeg_l(Image &img, FILE *fp, uint8_t *buffer, int size)
+        {
+            jpeg_error_struct_l jerr;
+            jpeg_decompress_struct cinfo;
+            memset(&cinfo, 0, sizeof(cinfo)); // So it can be destroyed even if creating it failed
+            cinfo.err = jpeg_std_error(&jerr.pub);
+            jerr.pub.error_exit = libjpeg_error_func_l;
+
+            jpeg_load_state st;
+            decode_jpeg_l(cinfo, jerr, fp, buffer, size, img, st);
+            jpeg_destroy_decompress(&cinfo);
+        }
+
         void load_jpeg(Image &img, std::string file)
         {
             if (!std::filesystem::exists(file))
@@ -61,105 +122,11 @@ namespace satdump
             if (!fp)
                 abort();
 
-            // Huge thanks to https://gist.github.com/PhirePhly/3080633
-            unsigned char *jpeg_decomp[1] = {nullptr};
-            std::vector<unsigned short> wide_line; // For data of more than 8 bits
-            jpeg_error_struct_l jerr;
-            jpeg_decompress_struct cinfo;
-
-            // Init
-            cinfo.err = jpeg_std_error(&jerr.pub);
-            jerr.pub.error_exit = libjpeg_error_func_l;
-
-            if (setjmp(jerr.setjmp_buffer))
-            {
-                // Free memory
-                delete[] jpeg_decomp[0];
-                fclose(fp);
-                return;
-            }
-
-            jpeg_create_decompress(&cinfo);
-
-            // Parse and start decompressing
-            jpeg_stdio_src(&cinfo, fp);
-            jpeg_read_header(&cinfo, FALSE);
-            jpeg_start_decompress(&cinfo);
-
-            // Init output buffer
-            jpeg_decomp[0] = new unsigned char[cinfo.image_width * cinfo.num_components];
-            wide_line.resize(cinfo.image_width * cinfo.num_components);
-
-            // Init SatDump image
-            img.init(8, cinfo.image_width, cinfo.image_height, cinfo.num_components);
-
-            // Decompress
-            while (cinfo.output_scanline < cinfo.output_height)
-            {
-                read_scanline_8bit(&cinfo, jpeg_decomp[0], wide_line.data());
-                for (int i = 0; i < (int)cinfo.image_width; i++)
-                    for (int c = 0; c < cinfo.num_components; c++)
-                        img.set(c, ((cinfo.output_scanline - 1) * cinfo.image_width) + i, jpeg_decomp[0][i * cinfo.num_components + c]);
-            }
-
-            // Cleanup
-            jpeg_finish_decompress(&cinfo);
-            jpeg_destroy_decompress(&cinfo);
-
-            // Free memory
-            delete[] jpeg_decomp[0];
+            load_jpeg_l(img, fp, nullptr, 0);
             fclose(fp);
         }
 
-        void load_jpeg(Image &img, uint8_t *buffer, int size)
-        {
-            // Huge thanks to https://gist.github.com/PhirePhly/3080633
-            unsigned char *jpeg_decomp[1] = {nullptr};
-            std::vector<unsigned short> wide_line; // For data of more than 8 bits
-            jpeg_error_struct_l jerr;
-            jpeg_decompress_struct cinfo;
-
-            // Init
-            cinfo.err = jpeg_std_error(&jerr.pub);
-            jerr.pub.error_exit = libjpeg_error_func_l;
-
-            if (setjmp(jerr.setjmp_buffer))
-            {
-                // Free memory
-                delete[] jpeg_decomp[0];
-                return;
-            }
-
-            jpeg_create_decompress(&cinfo);
-
-            // Parse and start decompressing
-            jpeg_mem_src(&cinfo, buffer, size);
-            jpeg_read_header(&cinfo, FALSE);
-            jpeg_start_decompress(&cinfo);
-
-            // Init output buffer
-            jpeg_decomp[0] = new unsigned char[cinfo.image_width * cinfo.num_components];
-            wide_line.resize(cinfo.image_width * cinfo.num_components);
-
-            // Init SatDump image
-            img.init(8, cinfo.image_width, cinfo.image_height, cinfo.num_components);
-
-            // Decompress
-            while (cinfo.output_scanline < cinfo.output_height)
-            {
-                read_scanline_8bit(&cinfo, jpeg_decomp[0], wide_line.data());
-                for (int i = 0; i < (int)cinfo.image_width; i++)
-                    for (int c = 0; c < cinfo.num_components; c++)
-                        img.set(c, ((cinfo.output_scanline - 1) * cinfo.image_width) + i, jpeg_decomp[0][i * cinfo.num_components + c]);
-            }
-
-            // Cleanup
-            jpeg_finish_decompress(&cinfo);
-            jpeg_destroy_decompress(&cinfo);
-
-            // Free memory
-            delete[] jpeg_decomp[0];
-        }
+        void load_jpeg(Image &img, uint8_t *buffer, int size) { load_jpeg_l(img, nullptr, buffer, size); }
 
         void save_jpeg(Image &img, std::string file)
         {

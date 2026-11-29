@@ -124,6 +124,51 @@ TEST_CASE("image::load_jpeg leaves the image untouched on missing or corrupt fil
     CHECK(out.get(0) == 9);
 }
 
+TEST_CASE("image::load_jpeg survives corrupted data", "[image][io][jpeg]")
+{
+    // Fatal libjpeg errors used to return without destroying the decoder,
+    // leaking it (#505). LeakSanitizer catches this in ASan builds
+    auto lossless = GENERATE(false, true);
+    INFO("lossless " << lossless);
+    const int w = 48, h = 32;
+    auto samples = jpeg_test::makeSamples(w, h, 8);
+    auto data = jpeg_test::encodeJpeg(samples, w, h, 8, lossless);
+    REQUIRE(!data.empty());
+
+    image_test::TempDir dir;
+    std::string path = dir.file("mutated.jpg");
+
+    // Deterministic mutations, a few random bytes changed per try
+    uint32_t rng = 12345;
+    auto next = [&rng]()
+    {
+        rng = rng * 1664525u + 1013904223u;
+        return rng >> 8;
+    };
+    for (int t = 0; t < 500; t++)
+    {
+        std::vector<uint8_t> mutated = data;
+        int changes = 1 + next() % 4;
+        for (int c = 0; c < changes; c++)
+            mutated[next() % mutated.size()] = next() & 0xFF;
+
+        Image from_buf;
+        img::load_jpeg(from_buf, mutated.data(), mutated.size());
+        CHECK(from_buf.size() == from_buf.width() * from_buf.height() * from_buf.channels());
+
+        image_test::writeBytes(path, mutated);
+        Image from_file;
+        img::load_jpeg(from_file, path);
+        CHECK(image_test::sameShape(from_file, from_buf));
+    }
+
+    // A truncated file fails in the middle of decoding
+    std::vector<uint8_t> truncated(data.begin(), data.begin() + data.size() / 2);
+    Image out;
+    img::load_jpeg(out, truncated.data(), truncated.size());
+    CHECK(out.size() == out.width() * out.height() * out.channels());
+}
+
 TEST_CASE("image::save_jpeg refuses empty images", "[image][io][jpeg]")
 {
     image_test::TempDir dir;
