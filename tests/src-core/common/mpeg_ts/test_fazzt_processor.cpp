@@ -294,3 +294,59 @@ TEST_CASE("fazzt::FazztProcessor ignores body frames shorter than the body heade
         CHECK(files[0].data == std::vector<uint8_t>(10, 0));
     }
 }
+
+TEST_CASE("fazzt::FazztProcessor drops heads whose file name runs past the frame", "[common][mpeg_ts][fazzt]")
+{
+    fazzt::FazztProcessor proc(PAYLOAD);
+    const uint32_t id = 11;
+
+    // A full size head frame with a file name of name_len 'A's, NUL terminated if it fits
+    auto longHead = [&](size_t name_len)
+    {
+        std::vector<uint8_t> f(1431, 0);
+        f[1] = 0x03;
+        putLE16(f, 2, f.size());
+        putLE32(f, 4, id);
+        putLE16(f, 72, 1);
+        memset(&f[84], 'A', std::min(name_len, f.size() - 84));
+        if (84 + name_len + 60 <= f.size())
+            putLE32(f, 84 + name_len + 56, 10);
+        return f;
+    };
+
+    SECTION("an unterminated name is dropped")
+    {
+        // strlen read past the end of the frame before the fix
+        CHECK(proc.work(longHead(1431 - 84)).empty());
+        CHECK(proc.work(tailFrame(id)).empty());
+    }
+
+    SECTION("a name that puts the path past the end of the frame is dropped")
+    {
+        // The path, and for longer names the size, were read past the end of the frame before the fix
+        for (size_t len : {1275, 1290, 1340, 1346})
+        {
+            CHECK(proc.work(longHead(len)).empty());
+            CHECK(proc.work(tailFrame(id)).empty());
+        }
+    }
+
+    SECTION("the longest name that keeps the path in the frame is accepted")
+    {
+        CHECK(proc.work(longHead(1274)).empty());
+        auto files = proc.work(tailFrame(id));
+        REQUIRE(files.size() == 1);
+        CHECK(files[0].name == std::string(1274, 'A'));
+        CHECK(files[0].size == 10);
+    }
+
+    SECTION("a frame longer than a head is cut to the head size before the name is read")
+    {
+        std::vector<uint8_t> f(2000, 'A');
+        f[1] = 0x03;
+        putLE16(f, 2, 1431);
+        putLE32(f, 4, id);
+        CHECK(proc.work(f).empty());
+        CHECK(proc.work(tailFrame(id)).empty());
+    }
+}

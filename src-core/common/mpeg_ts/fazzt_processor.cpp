@@ -28,16 +28,25 @@ namespace fazzt
 
                 fazzt_frame.resize(1431);
 
-                std::string filename((char *)&fazzt_frame[84]);
-                int newPos_Path = 84 + filename.size() + 72;
-                int newPos_Size = 84 + filename.size() + 56;
-                std::string path((char *)&fazzt_frame[newPos_Path]);
+                // The name is NUL terminated, but a corrupted frame may not terminate it, and a long
+                // name puts the size and the path past the end of the frame
+                std::string filename((char *)&fazzt_frame[84], strnlen((char *)&fazzt_frame[84], fazzt_frame.size() - 84));
+                size_t newPos_Path = 84 + filename.size() + 72;
+                size_t newPos_Size = 84 + filename.size() + 56;
+                bool fits = newPos_Path < fazzt_frame.size(); // Also covers the size, which ends before the path
+                std::string path;
+                uint32_t length = 0;
+                if (fits)
+                {
+                    path = std::string((char *)&fazzt_frame[newPos_Path], strnlen((char *)&fazzt_frame[newPos_Path], fazzt_frame.size() - newPos_Path));
+                    length = fazzt_frame[newPos_Size + 3] << 24 | fazzt_frame[newPos_Size + 2] << 16 | fazzt_frame[newPos_Size + 1] << 8 | fazzt_frame[newPos_Size + 0];
+                }
                 uint16_t parts = fazzt_frame[73] << 8 | fazzt_frame[72];
-                uint32_t length = fazzt_frame[newPos_Size + 3] << 24 | fazzt_frame[newPos_Size + 2] << 16 | fazzt_frame[newPos_Size + 1] << 8 | fazzt_frame[newPos_Size + 0];
 
                 // logger->warn("New file ID %lld NAME %s, PATH %s, PARTS %d, LENGTH %d", id, filename.c_str(), path.c_str(), parts, length);
 
-                if (length <= (uint32_t)MAX_SIZE &&
+                if (fits &&
+                    length <= (uint32_t)MAX_SIZE &&
                     filename.size() > 4 &&
                     size_t(parts) * size_t(PAYLOAD_SIZE) >= length) // Ensure we don't generate massive files
                 {
