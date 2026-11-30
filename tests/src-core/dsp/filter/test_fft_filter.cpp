@@ -39,9 +39,10 @@ namespace
     }
 
     template <typename TT>
-    void checkFFTFilter(const std::vector<TT> &taps, const std::vector<complex_t> &in, size_t chunk)
+    void checkFFTFilter(const std::vector<TT> &taps, const std::vector<complex_t> &in, size_t chunk, std::shared_ptr<FFTFilterBlock<complex_t, TT>> blk = nullptr)
     {
-        auto blk = std::make_shared<FFTFilterBlock<complex_t, TT>>();
+        if (!blk)
+            blk = std::make_shared<FFTFilterBlock<complex_t, TT>>();
         REQUIRE(blk->set_cfg("taps", taps) == Block::RES_OK);
         auto r = ndsp_sig_test::runBlock<complex_t, complex_t>(blk, in, ndsp_sig_test::chunked(chunk));
         REQUIRE(r.completed);
@@ -78,6 +79,21 @@ TEST_CASE("ndsp FFTFilterBlock<complex_t> matches a causal convolution", "[dsp][
 }
 
 TEST_CASE("ndsp FFTFilterBlock<complex_t, complex_t> matches a causal convolution", "[dsp][filter][fft_filter]") { checkFFTFilter(randomComplex(40, 3), randomComplex(40000, 4), 3000); }
+
+TEST_CASE("ndsp FFTFilterBlock re-init with other taps releases the old state", "[dsp][filter][fft_filter]")
+{
+    // Every init() used to leak the FFTW plans, the FFT of the taps and the
+    // overlap tail of the previous one (an ASan/LSan build reports it)
+    auto blk = std::make_shared<FFTFilterBlock<complex_t, complex_t>>();
+    for (int ntaps : {5, 200, 3, 64})
+    {
+        REQUIRE(blk->set_cfg("taps", randomComplex(ntaps, ntaps)) == Block::RES_OK);
+        blk->init();
+    }
+
+    // Still filters correctly with the latest taps
+    checkFFTFilter(randomComplex(40, 5), randomComplex(40000, 6), 3000, blk);
+}
 
 TEST_CASE("ndsp FFTFilterBlock as LPF_Block filters tones", "[dsp][filter][fft_filter]")
 {

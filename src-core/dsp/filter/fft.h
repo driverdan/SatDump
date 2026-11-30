@@ -33,9 +33,9 @@ namespace satdump
             int d_nsamples = 0;
 
             fftwf_complex *fft_fwd_in = nullptr, *fft_fwd_out = nullptr;
-            fftwf_plan fft_fwd;
+            fftwf_plan fft_fwd = nullptr;
             fftwf_complex *fft_inv_in = nullptr, *fft_inv_out = nullptr;
-            fftwf_plan fft_inv;
+            fftwf_plan fft_inv = nullptr;
 
         private:
             bool work();
