@@ -566,6 +566,10 @@ TEST_CASE("main_live runs until the timeout and serves the module stats", "[cli]
         CHECK(api.got_samples);
         REQUIRE(api.stats.contains("fft_values"));
         CHECK(api.stats["fft_values"].size() == 128);
+        // The wait loop counts down from --timeout, and every reply carries it (#199)
+        REQUIRE(api.stats.contains("timeout_left"));
+        CHECK(api.stats["timeout_left"].get<uint64_t>() >= 1);
+        CHECK(api.stats["timeout_left"].get<uint64_t>() <= 2);
     }
 
     CHECK(env.log.contains("Start webserver on " + loopback(port), slog::LOG_INFO));
