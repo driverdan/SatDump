@@ -458,6 +458,8 @@ namespace satdump
              */
             virtual void start()
             {
+                // stop() may read blk_th from another thread
+                std::lock_guard<std::mutex> lock(blk_th_mtx);
                 if (blk_should_run || blk_th.joinable())
                     throw satdump_exception("Block wasn't properly stopped before start() was called again!");
 
@@ -494,10 +496,11 @@ namespace satdump
                 if (force)
                     blk_should_run = false;
 
-                blk_th_mtx.lock();
+                // The flags above are set before locking : another stop() may
+                // hold the lock, waiting for the thread they make exit
+                std::lock_guard<std::mutex> lock(blk_th_mtx);
                 if (blk_th.joinable())
                     blk_th.join();
-                blk_th_mtx.unlock();
                 blk_should_run = false;
             }
         };

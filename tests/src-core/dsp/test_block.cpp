@@ -405,6 +405,22 @@ TEST_CASE("ndsp Block force stop exits a looping work function", "[dsp][block]")
     CHECK(s->spins == spins);
 }
 
+TEST_CASE("ndsp Block stop from another thread while start runs", "[dsp][block]")
+{
+    // start() writes the thread handle stop() reads (run under TSan to see a race)
+    for (int i = 0; i < 20; i++)
+    {
+        auto s = std::make_shared<SpinBlock>();
+        auto started = std::async(std::launch::async, [s]() { s->start(); });
+        auto stopped = std::async(std::launch::async, [s]() { s->stop(false, true); });
+        REQUIRE(started.wait_for(ndsp_test::kTimeout) == std::future_status::ready);
+        REQUIRE(stopped.wait_for(ndsp_test::kTimeout) == std::future_status::ready);
+        // A stop that landed before start() is a no-op, so stop again
+        auto done = std::async(std::launch::async, [s]() { s->stop(false, true); });
+        REQUIRE(done.wait_for(ndsp_test::kTimeout) == std::future_status::ready);
+    }
+}
+
 namespace
 {
     // Block using the parameter helpers : p_taps is applied by init(), into d_taps

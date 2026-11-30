@@ -439,6 +439,31 @@ TEST_CASE("ndsp Flowgraph stop ends a graph driven by an endless source", "[dsp]
         REQUIRE_THAT(out[i], WithinAbs(cos(2 * M_PI * 0.1 * i), 1e-3));
 }
 
+TEST_CASE("ndsp Flowgraph stop while the flowgraph is still starting", "[dsp][flowgraph][run]")
+{
+    // stop() can land before, while or after run() starts the blocks.
+    // Either way run() must return, with no block left running
+    for (int i = 0; i < 20; i++)
+    {
+        ndsp_test::TempFile out_file;
+        auto fg = std::make_shared<Flowgraph>();
+        registerTestNodes(*fg);
+        addBlock(*fg, "waveform_f", {{"freq", 100.0}, {"samprate", 1000.0}});
+        addBlock(*fg, "file_sink_f", {{"file", out_file.str()}});
+        nlohmann::json j = fg->getJSON();
+        j["links"] = {link(0, ioIds(j["nodes"][0], true)[0], ioIds(j["nodes"][1], false)[0])};
+        fg->setJSON(j);
+
+        REQUIRE(runFlowgraph(fg,
+                             [&]()
+                             {
+                                 ndsp_test::waitUntil([&]() { return fg->isRunning(); });
+                                 fg->stop();
+                             }));
+        CHECK_FALSE(fg->isRunning());
+    }
+}
+
 TEST_CASE("ndsp Flowgraph registry gets one entry per IO type of a block", "[dsp][flowgraph][register]")
 {
     // The registry is keyed by d_id, a duplicate would silently hide a block
