@@ -294,3 +294,98 @@ TEST_CASE("fazzt::FazztProcessor ignores body frames shorter than the body heade
         CHECK(files[0].data == std::vector<uint8_t>(10, 0));
     }
 }
+
+namespace
+{
+    // A head frame for one 10 byte part, with a file name of name_len 'A's followed by a NUL and the
+    // size, as far as they fit in frame_size bytes. A frame longer than a head (1431 bytes) puts the
+    // NUL and the size in the bytes past the head. The processor cuts those off, but they stay in
+    // the vector's storage, so reading past the head finds a valid name and size, not garbage.
+    std::vector<uint8_t> longHead(uint32_t id, size_t name_len, size_t frame_size = 2000)
+    {
+        std::vector<uint8_t> f(frame_size, 0);
+        f[1] = 0x03;
+        putLE16(f, 2, f.size());
+        putLE32(f, 4, id);
+        putLE16(f, 72, 1);
+        memset(&f[84], 'A', std::min(name_len, f.size() - 84));
+        if (84 + name_len + 60 <= f.size())
+            putLE32(f, 84 + name_len + 56, 10);
+        return f;
+    }
+
+    // Checks that a head was dropped: no file was started, so a body and a tail give nothing
+    void checkDropped(fazzt::FazztProcessor &proc, uint32_t id)
+    {
+        CHECK(proc.work(bodyFrame(id, 0, partData(0))).empty());
+        CHECK(proc.work(tailFrame(id)).empty());
+    }
+} // namespace
+
+TEST_CASE("fazzt::FazztProcessor drops heads whose file name runs past the frame", "[common][mpeg_ts][fazzt]")
+{
+    fazzt::FazztProcessor proc(PAYLOAD);
+    const uint32_t id = 11;
+
+    SECTION("a name with no NUL inside the head is dropped")
+    {
+        // Before the fix the name ran on into the bytes past the head and the file was started
+        CHECK(proc.work(longHead(id, 1431 - 84)).empty());
+        checkDropped(proc, id);
+
+        // A head size frame with no NUL at all, where strlen read past the end of the buffer. Only a
+        // sanitizer catches this one against the old code, as what follows the buffer is unknown.
+        CHECK(proc.work(longHead(id, 1431 - 84, 1431)).empty());
+        checkDropped(proc, id);
+    }
+
+    SECTION("a name that puts the path past the end of the head is dropped")
+    {
+        // Before the fix the path, and for longer names the size, were read past the end of the head
+        // and the file was started
+        for (size_t len : {1275, 1290, 1340, 1346})
+        {
+            CHECK(proc.work(longHead(id, len)).empty());
+            checkDropped(proc, id);
+        }
+    }
+
+    SECTION("the longest name that keeps the path in the head is accepted")
+    {
+        CHECK(proc.work(longHead(id, 1274)).empty());
+        auto files = proc.work(tailFrame(id));
+        REQUIRE(files.size() == 1);
+        CHECK(files[0].name == std::string(1274, 'A'));
+        CHECK(files[0].size == 10);
+    }
+
+    SECTION("a dropped head still counts toward the expiry check")
+    {
+        proc.MAX_TIME = -1; // Everything counts as expired
+
+        // Frame 0 runs the expiry check, frames 1 to 998 are dropped heads, then a head at frame 999
+        proc.work(std::vector<uint8_t>(8, 0));
+        for (int i = 1; i < 999; i++)
+            proc.work(longHead(id + 1, 1300));
+        proc.work(headFrame(id, "stale.bin", 1, 10));
+
+        // Frame 1000 runs the expiry check again and drops the file
+        proc.work(bodyFrame(id, 0, partData(0)));
+        CHECK(proc.work(tailFrame(id)).empty());
+    }
+
+    SECTION("a dropped repeated head leaves the file in progress untouched")
+    {
+        proc.work(headFrame(id, "kept.bin", 1, 20));
+        proc.work(bodyFrame(id, 0, partData(0)));
+        CHECK(proc.work(longHead(id, 1300)).empty());
+        auto files = proc.work(tailFrame(id));
+
+        REQUIRE(files.size() == 1);
+        CHECK(files[0].name == "kept.bin");
+        CHECK(files[0].size == 20);
+        CHECK(files[0].has_parts == std::vector<bool>{true});
+        auto d0 = partData(0);
+        CHECK(files[0].data == std::vector<uint8_t>(d0.begin(), d0.begin() + 20));
+    }
+}
