@@ -77,10 +77,7 @@ TEST_CASE("IersDBHandler getBestIERSInfo picks the leap seconds in force at the 
     CHECK(t.iers.getBestIERSInfo(1900000000).leap_seconds == 37);
 }
 
-// Bug: getBestIERSInfo (iers_handler.cpp:182) orders by `abs(<time>)`, a constant, instead of by the
-// distance `abs(time - <time>)`, so it returns whichever row SQLite scans first rather than the
-// record closest to the requested time.
-TEST_CASE("IersDBHandler getBestIERSInfo returns the record closest in time", "[db][iers][!shouldfail]")
+TEST_CASE("IersDBHandler getBestIERSInfo returns the record closest in time", "[db][iers]")
 {
     IersDb t;
     t.addLeap(LS_2017, 37);
@@ -88,6 +85,35 @@ TEST_CASE("IersDBHandler getBestIERSInfo returns the record closest in time", "[
     t.addIers(1700086400, 0.002, 0.002, 0.002);
     t.addIers(1700172800, 0.003, 0.003, 0.003);
 
-    CHECK(t.iers.getBestIERSInfo(1700172000).ut1_utc == Approx(0.003));
-    CHECK(t.iers.getBestIERSInfo(1700090000).ut1_utc == Approx(0.002));
+    satdump::IERSInfo info = t.iers.getBestIERSInfo(1700172000);
+    CHECK(info.ut1_utc == Approx(0.003));
+    CHECK(info.time == 1700172800);
+
+    info = t.iers.getBestIERSInfo(1700090000);
+    CHECK(info.ut1_utc == Approx(0.002));
+    CHECK(info.time == 1700086400);
+
+    info = t.iers.getBestIERSInfo(1600000000);
+    CHECK(info.ut1_utc == Approx(0.001));
+    CHECK(info.time == 1700000000);
+}
+
+TEST_CASE("IersDBHandler getBestIERSInfo returns zeroes when there is no data", "[db][iers]")
+{
+    IersDb t;
+
+    satdump::IERSInfo info = t.iers.getBestIERSInfo(1700000000);
+    CHECK(info.time == 0);
+    CHECK(info.polar_dx == 0);
+    CHECK(info.polar_dy == 0);
+    CHECK(info.ut1_utc == 0);
+    CHECK(info.leap_seconds == 0);
+
+    // IERS data, but the time is before the first leap second row
+    t.addIers(1000000000, 0.1, 0.2, 0.3);
+    t.addLeap(LS_2017, 37);
+    info = t.iers.getBestIERSInfo(1000000000);
+    CHECK(info.time == 1000000000);
+    CHECK(info.ut1_utc == Approx(0.3));
+    CHECK(info.leap_seconds == 0);
 }

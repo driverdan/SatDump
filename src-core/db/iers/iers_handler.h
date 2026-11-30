@@ -8,11 +8,11 @@ namespace satdump
 {
     struct IERSInfo
     {
-        time_t time;
-        double polar_dx;
-        double polar_dy;
-        double ut1_utc;
-        int leap_seconds;
+        time_t time = 0;
+        double polar_dx = 0;
+        double polar_dy = 0;
+        double ut1_utc = 0;
+        int leap_seconds = 0;
     };
 
     class IersDBHandler : public DBHandlerBase
