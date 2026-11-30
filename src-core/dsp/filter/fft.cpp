@@ -32,6 +32,11 @@ namespace satdump
                 fftwf_free(fft_inv_in);
             if (fft_inv_out != nullptr)
                 fftwf_free(fft_inv_out);
+
+            if (fft_fwd != nullptr)
+                fftwf_destroy_plan(fft_fwd);
+            if (fft_inv != nullptr)
+                fftwf_destroy_plan(fft_inv);
         }
 
         template <typename T, typename TT>
@@ -45,6 +50,16 @@ namespace satdump
             d_nsamples = d_fftsize - d_ntaps + 1;
 
             printf("TAPS %d FFT %d SAMP %d\n", d_ntaps, d_fftsize, d_nsamples);
+
+            if (fft_fwd != nullptr)
+                fftwf_destroy_plan(fft_fwd);
+            if (fft_inv != nullptr)
+                fftwf_destroy_plan(fft_inv);
+
+            if (ffttaps_buffer != nullptr)
+                volk_free(ffttaps_buffer);
+            if (tail != nullptr)
+                volk_free(tail);
 
             if (fft_fwd_in != nullptr)
                 fftwf_free(fft_fwd_in);
