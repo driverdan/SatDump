@@ -216,13 +216,35 @@ TEST_CASE("ndsp OptionsDisplayer option parsing", "[dsp][device][options_display
     d.clear();
     CHECK(d.get_values().is_null());
 
-    // Options without a type are rejected. This throws with the internal mutex
-    // still locked (see #163), so this instance is never used nor destroyed
-    // afterwards (destroying a locked std::mutex is undefined).
-    OptionsDisplayer *d2 = new OptionsDisplayer();
+    // Options without a type are rejected
+    OptionsDisplayer d2;
     nlohmann::ordered_json bad;
     bad["x"] = {{"name", "X"}};
-    CHECK_THROWS_AS(d2->add_options(bad), satdump::satdump_exception_t);
+    CHECK_THROWS_AS(d2.add_options(bad), satdump::satdump_exception_t);
+}
+
+TEST_CASE("ndsp OptionsDisplayer stays usable after a throw (#163)", "[dsp][device][options_displayer]")
+{
+    // Each call below would deadlock if the previous throw left the mutex locked.
+    OptionsDisplayer d;
+
+    nlohmann::ordered_json bad;
+    bad["x"] = {{"name", "X"}};
+    CHECK_THROWS_AS(d.add_options(bad), satdump::satdump_exception_t);
+
+    // An unknown type is accepted, but get_values() cannot report it
+    nlohmann::ordered_json unknown;
+    unknown["u"] = {{"type", "nonsense"}};
+    d.add_options(unknown);
+    CHECK_THROWS_AS(d.get_values(), satdump::satdump_exception_t);
+    CHECK_THROWS_AS(d.get_values(), satdump::satdump_exception_t);
+
+    d.clear();
+    nlohmann::ordered_json good;
+    good["i"] = {{"type", "int"}, {"default", 4}};
+    d.add_options(good);
+    d.set_values({{"i", 5}});
+    CHECK(d.get_values()["i"] == 5);
 }
 
 TEST_CASE("ndsp OptDisplayerWarper mirrors a block configuration", "[dsp][device][options_displayer]")
