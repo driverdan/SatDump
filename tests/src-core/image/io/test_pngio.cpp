@@ -95,14 +95,31 @@ TEST_CASE("image::load_png reads gray+alpha files", "[image][io][png]")
     std::string path = dir.file("ga.png");
     // 2x1 pixels: (10, 255), (200, 0)
     writeRawPng(path, 2, 1, PNG_COLOR_TYPE_GRAY_ALPHA, {10, 255, 200, 0});
-    Image out;
-    img::load_png(out, path);
-    REQUIRE(out.channels() == 2);
-    REQUIRE(out.width() == 2);
-    CHECK(out.get(0, 0) == 10);
-    CHECK(out.get(0, 1) == 200);
-    CHECK(out.get(1, 0) == 255);
-    CHECK(out.get(1, 1) == 0);
+    auto check = [](Image &out)
+    {
+        REQUIRE(out.channels() == 2);
+        REQUIRE(out.width() == 2);
+        REQUIRE(out.height() == 1);
+        CHECK(out.get(0, 0) == 10);
+        CHECK(out.get(0, 1) == 200);
+        CHECK(out.get(1, 0) == 255);
+        CHECK(out.get(1, 1) == 0);
+    };
+
+    SECTION("from a file")
+    {
+        Image out;
+        img::load_png(out, path);
+        check(out);
+    }
+
+    SECTION("from a memory buffer")
+    {
+        std::vector<uint8_t> data = image_test::readBytes(path);
+        Image out;
+        img::load_png(out, data.data(), data.size());
+        check(out);
+    }
 }
 
 TEST_CASE("image::load_png expands palettes unless indexing is disabled", "[image][io][png]")
