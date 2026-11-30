@@ -92,7 +92,7 @@ namespace satdump
         public:
             void add_options(nlohmann::ordered_json options)
             {
-                opts_mtx.lock();
+                std::lock_guard<std::mutex> lock(opts_mtx);
                 for (auto &v : options.items())
                 {
                     auto &vv = v.value();
@@ -167,19 +167,17 @@ namespace satdump
 
                     opts.push_back(h);
                 }
-                opts_mtx.unlock();
             }
 
             void clear()
             {
-                opts_mtx.lock();
+                std::lock_guard<std::mutex> lock(opts_mtx);
                 opts.clear();
-                opts_mtx.unlock();
             }
 
             void set_values(nlohmann::json vals)
             {
-                opts_mtx.lock();
+                std::lock_guard<std::mutex> lock(opts_mtx);
                 for (auto &v : opts)
                 {
                     if (vals.contains(v.id))
@@ -203,16 +201,14 @@ namespace satdump
                             logger->error("Invalid options or JSON value! (SET %s => %s)", v.id.c_str(), j.dump().c_str());
                     }
                 }
-                opts_mtx.unlock();
             }
 
             nlohmann::json get_values()
             {
-                opts_mtx.lock();
+                std::lock_guard<std::mutex> lock(opts_mtx);
                 nlohmann::json vals;
                 for (auto &v : opts)
                     get_val(v, vals[v.id]);
-                opts_mtx.unlock();
                 return vals;
             }
 
@@ -220,7 +216,7 @@ namespace satdump
             {
                 nlohmann::json vals;
 
-                opts_mtx.lock();
+                std::lock_guard<std::mutex> lock(opts_mtx);
                 for (auto &v : opts)
                 {
                     bool u = false;
@@ -363,7 +359,6 @@ namespace satdump
                     if (u)
                         get_val(v, vals[v.id]);
                 }
-                opts_mtx.unlock();
                 return vals;
             }
         };
