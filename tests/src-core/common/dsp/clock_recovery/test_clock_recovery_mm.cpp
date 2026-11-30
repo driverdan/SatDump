@@ -16,11 +16,9 @@ namespace
     const float kOmegaGain = kMuGain * kMuGain / 4.0f;
     const float kOmegaLimit = 0.005f;
 
-    // The float version never initialises last_sample (see #139), so build it over zeroed
-    // memory: leftover bytes that read as a NaN stall the loop and give one output per input sample
-    test_helpers::Prefilled<dsp::MMClockRecoveryBlock<float>> makeMM(std::shared_ptr<dsp::stream<float>> input, float omega, uint8_t fill = 0)
+    std::unique_ptr<dsp::MMClockRecoveryBlock<float>> makeMM(std::shared_ptr<dsp::stream<float>> input, float omega)
     {
-        return test_helpers::makePrefilled<dsp::MMClockRecoveryBlock<float>>(fill, input, omega, kOmegaGain, 0.5f, kMuGain, kOmegaLimit);
+        return std::make_unique<dsp::MMClockRecoveryBlock<float>>(input, omega, kOmegaGain, 0.5f, kMuGain, kOmegaLimit);
     }
 } // namespace
 
@@ -136,4 +134,22 @@ TEST_CASE("MMClockRecoveryBlock takes input chunks of a full STREAM_BUFFER_SIZE"
         size_t start = r.output.size() / 4;
         CHECK(dsp_test_clock::bestMatch(r.output.size(), start, sym, [&](size_t k) { return r.output[k].real > 0; }) > 0.999);
     }
+}
+
+TEST_CASE("MMClockRecoveryBlock<float> does not depend on leftover memory", "[common][dsp][clock_recovery][mm]")
+{
+    // #139: last_sample was never initialised and fed the first phase error. Built over memory
+    // where every byte is 0xff (a NaN as a float), omega and mu became NaN and the loop stalled,
+    // giving one output per input sample.
+    auto sym = dsp_test_clock::randomSymbols(4000, 45);
+    auto sig = dsp_test_clock::shapeSymbols(sym, 4.0, 0.9);
+
+    auto input = std::make_shared<dsp::stream<float>>();
+    auto mm = test_helpers::makePrefilled<dsp::MMClockRecoveryBlock<float>>(0xff, input, 4.0f, kOmegaGain, 0.5f, kMuGain, kOmegaLimit);
+    auto r = dsp_test::runBlock(*mm, input, sig, 4096);
+    REQUIRE(r.completed);
+    CHECK_THAT((double)r.output.size(), WithinAbs(sym.size(), 0.01 * sym.size()));
+
+    size_t start = r.output.size() / 4;
+    CHECK(dsp_test_clock::bestMatch(r.output.size(), start, sym, [&](size_t k) { return r.output[k] > 0; }) > 0.999);
 }

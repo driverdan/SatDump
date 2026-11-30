@@ -24,9 +24,9 @@ namespace dsp
         float omega_mid;
         float omega_limit;
 
-        T sample;
-        T zc_sample;
-        T last_sample;
+        T sample = 0;
+        T zc_sample = 0;
+        T last_sample = 0;
 
         int bufs;
 
