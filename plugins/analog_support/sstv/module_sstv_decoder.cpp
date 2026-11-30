@@ -121,10 +121,12 @@ namespace sstv
             time_t lastTime = 0;
             while (input_data_type == satdump::pipeline::DATA_FILE ? !data_in.eof() : input_active.load())
             {
+                int nsamples = buffer_size;
                 if (input_data_type == satdump::pipeline::DATA_FILE)
                 {
                     data_in.read((char *)s16_buf, buffer_size * sizeof(int16_t));
-                    data_in.peek(); // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
+                    nsamples = data_in.gcount() / sizeof(int16_t); // The last read of the file can come up short
+                    data_in.peek();                                // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
                 }
                 else
                     input_fifo->read((uint8_t *)s16_buf, buffer_size * sizeof(int16_t));
@@ -133,15 +135,15 @@ namespace sstv
 
                 if (is_stereo)
                 {
-                    for (int i = 0; i < buffer_size / 2; i++)
+                    for (int i = 0; i < nsamples / 2; i++)
                         nblk.getSamples<float>()[i] = s16_buf[i * 2] / 32767.0f;
-                    nblk.size = buffer_size / 2;
+                    nblk.size = nsamples / 2;
                     io_in.fifo->wait_enqueue(nblk);
                 }
                 else
                 {
-                    volk_16i_s32f_convert_32f_u((&nblk)->getSamples<float>(), (const int16_t *)s16_buf, 32767, buffer_size);
-                    nblk.size = buffer_size;
+                    volk_16i_s32f_convert_32f_u((&nblk)->getSamples<float>(), (const int16_t *)s16_buf, 32767, nsamples);
+                    nblk.size = nsamples;
                     io_in.fifo->wait_enqueue(nblk);
                 }
 

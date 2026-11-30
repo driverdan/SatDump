@@ -92,6 +92,7 @@ satdump_add_plugin_tests(meteor_support meteor_support)
 satdump_add_plugin_tests(fengyun3_support fengyun3_support)
 satdump_add_plugin_tests(noaa_metop_support noaa_metop_support)
 satdump_add_plugin_tests(dvb_support dvb_support)
+satdump_add_plugin_tests(analog_support analog_support)
 satdump_add_plugin_tests(webhook_app webhook_app)
 
 # A plugin of another ABI version that only loads once the library it needs has
