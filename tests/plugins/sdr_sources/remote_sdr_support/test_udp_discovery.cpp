@@ -90,15 +90,15 @@ TEST_CASE("UDPDiscoveryServerRunner is destroyed while no request arrives", "[pl
     auto runner = std::make_shared<service_discovery::UDPDiscoveryServerRunner>(testConfig());
     std::this_thread::sleep_for(std::chrono::milliseconds(200)); // Let the thread reach recvfrom
 
+    // The pointer is moved into the thread, so that the destructor always runs there
     auto done = std::make_shared<std::atomic<bool>>(false);
     std::thread(
-        [runner, done]() mutable
+        [runner = std::move(runner), done]() mutable
         {
             runner.reset();
             *done = true;
         })
         .detach();
-    runner.reset();
 
     CHECK(test_helpers::waitUntil([&]() { return done->load(); }, std::chrono::milliseconds(5000)));
 }
@@ -108,15 +108,21 @@ TEST_CASE("UDPDiscoveryServerRunner replies to a request that arrives after a wh
     auto cfg = testConfig();
     cfg.discover_port = 5678;
 
-    // Where the reply is sent to
-    int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    // Where the reply is sent to, closed even when a REQUIRE fails
+    struct Socket
+    {
+        int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        ~Socket() { close(fd); }
+    } sock;
+    int fd = sock.fd;
+    REQUIRE(fd >= 0);
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(cfg.rep_port);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     REQUIRE(bind(fd, (sockaddr *)&addr, sizeof(addr)) == 0);
     timeval rx_timeout = {5, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rx_timeout, sizeof(rx_timeout));
+    REQUIRE(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rx_timeout, sizeof(rx_timeout)) == 0);
 
     {
         service_discovery::UDPDiscoveryServerRunner runner(cfg);
@@ -129,6 +135,5 @@ TEST_CASE("UDPDiscoveryServerRunner replies to a request that arrives after a wh
         CHECK(std::vector<uint8_t>(buffer, buffer + cfg.rep_pkt.size()) == cfg.rep_pkt);
         CHECK(std::vector<uint8_t>(buffer + cfg.rep_pkt.size(), buffer + nrecv) == std::vector<uint8_t>{0x00, 0x00, 0x16, 0x2E});
     }
-    close(fd);
 }
 #endif
