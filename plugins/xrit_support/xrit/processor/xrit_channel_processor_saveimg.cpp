@@ -399,6 +399,12 @@ namespace satdump
                 }
             }
 
+            // Save the actual img. This has to be done before it is added to the product:
+            // composites lazyload the channels from disk, including this one. If it cannot
+            // be saved, the product is left untouched rather than pointing to a missing file.
+            if (!in_memory_mode)
+                image::save_img(img, directory_path + filename);
+
             // Write data in product
             {
                 bool contains = false;
@@ -483,10 +489,6 @@ namespace satdump
                     pro->save(directory_path);
                 }
             }
-
-            // Save the actual img
-            if (!in_memory_mode)
-                image::save_img(img, directory_path + filename);
         }
         catch (const std::exception &e)
         {
