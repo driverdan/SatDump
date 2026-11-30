@@ -96,13 +96,16 @@ satdump_add_plugin_tests(webhook_app webhook_app)
 
 # A plugin of another ABI version that only loads once the library it needs has
 # been loaded, to exercise the retry of loadPlugins(). Neither has an RPATH, so
-# the plugin cannot find its dependency on its own. ELF platforms only.
+# the plugin cannot find its dependency on its own. They are written to their own
+# directory, which no RPATH or loader search path points at. ELF platforms only.
 if(UNIX AND NOT APPLE)
     add_library(satdump_test_plugin_dep SHARED src-core/core/plugin_fixtures/plugin_dep.cpp)
     add_library(satdump_test_bad_abi_plugin SHARED src-core/core/plugin_fixtures/bad_abi_plugin.cpp)
     target_include_directories(satdump_test_bad_abi_plugin PRIVATE ${CMAKE_SOURCE_DIR}/src-core)
     target_link_libraries(satdump_test_bad_abi_plugin PRIVATE satdump_test_plugin_dep)
-    set_target_properties(satdump_test_plugin_dep satdump_test_bad_abi_plugin PROPERTIES SKIP_BUILD_RPATH ON)
+    set_target_properties(satdump_test_plugin_dep satdump_test_bad_abi_plugin PROPERTIES
+        SKIP_BUILD_RPATH ON
+        LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/plugin_fixtures)
     add_dependencies(satdump_tests satdump_test_plugin_dep satdump_test_bad_abi_plugin)
     target_compile_definitions(satdump_tests PRIVATE
         SATDUMP_TEST_PLUGIN_DEP="$<TARGET_FILE:satdump_test_plugin_dep>"
