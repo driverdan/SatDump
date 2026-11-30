@@ -241,17 +241,19 @@ TEST_CASE("AutoTrackScheduler keeps running once no pass is left after a LOS", "
 }
 
 // The geostationary pass spans the whole 12 hours window, so its block runs to the right edge of
-// the image, and with a single satellite the block also ends on the last row. The bottom separator
-// and the right edge of the selected pass outline used to be drawn one pixel outside the image,
-// past the end of its buffer (#510)
+// the image, and the last block ends on the last row. The bottom separator of the last block and
+// the right edge of the selected pass outline used to be drawn one pixel outside the image. The
+// separator went past the end of the channel it is drawn in, into the first row of the next one
+// and past the end of the buffer (#510)
 TEST_CASE("AutoTrackScheduler draws the schedule image inside its bounds", "[common][tracking][scheduler]")
 {
     bool engaged = GENERATE(false, true);
-    INFO("engaged " << engaged);
+    int satellites = GENERATE(1, 3);
+    INFO("engaged " << engaged << " satellites " << satellites);
 
     SchedulerEnv env;
     satdump::AutoTrackScheduler scheduler;
-    env.setup(scheduler, false);
+    env.setup(scheduler, false, satellites);
     scheduler.setQTH(env.visible_lon, 0, 0);
 
     double now = satdump::getTime();
@@ -261,23 +263,27 @@ TEST_CASE("AutoTrackScheduler draws the schedule image inside its bounds", "[com
     const int width = 512;
     satdump::image::Image img = scheduler.getScheduleImage(width, now);
     REQUIRE(img.width() == (size_t)width);
-    REQUIRE(img.height() == 20);
+    REQUIRE(img.height() == 20 * (size_t)satellites);
     REQUIRE(img.channels() == 3);
 
-    // Not engaged, the gray bottom separator is on the last row. Engaged, the white outline of
-    // the selected pass is drawn over it.
+    size_t last = img.height() - 1;
     for (int c = 0; c < 3; c++)
-        CHECK(img.get(c, width / 2, img.height() - 1) == (engaged ? 255 : 100));
-
-    // The right edge of the outline is on the last column. Rows below the hour labels at the top.
-    if (engaged)
     {
-        for (size_t y = 14; y < img.height() - 1; y++)
-            for (int c = 0; c < 3; c++)
-            {
-                INFO("y " << y << " channel " << c);
+        INFO("channel " << c);
+        if (engaged)
+        {
+            // The outline of the selected pass, in every block, is white on its top row, its
+            // bottom row and its right edge, which is the last column
+            CHECK(img.get(c, width / 2, 0) == 255);
+            CHECK(img.get(c, width / 2, last) == 255);
+            for (size_t y = 0; y < img.height(); y++)
                 CHECK(img.get(c, width - 1, y) == 255);
-            }
+        }
+        else
+        {
+            // No separator under the last block: its last row is the pass, as the rows above it
+            CHECK(img.get(c, width / 2, last) == img.get(c, width / 2, last - 1));
+        }
     }
 }
 
