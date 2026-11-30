@@ -119,6 +119,14 @@ namespace
     {
         int payload;
     };
+    struct SchedEventP
+    {
+        int payload;
+    };
+    struct SchedEventQ
+    {
+        int payload;
+    };
 
     // Set from within a task, waited for by the test
     struct Flag
@@ -300,8 +308,8 @@ TEST_CASE("TaskScheduler stop waits for the running task and runs no more", "[ut
 }
 
 // A task may stop the scheduler, e.g. through exit() and exitSatDump(), or the crash handler
-// calling exit() on the thread that crashed. That must neither deadlock (the thread holds the
-// mutex while it runs a task, and cannot join itself) nor leave the thread using freed memory.
+// calling exit() on the thread that crashed. That must neither deadlock (the thread cannot join
+// itself) nor leave the thread using freed memory.
 TEST_CASE("TaskScheduler stop can be called repeatedly from within a task", "[utils][task_scheduler]")
 {
     auto flag = std::make_shared<Flag>();
@@ -459,4 +467,36 @@ TEST_CASE("TaskScheduler runs the earliest future task when several are pending"
         CHECK(rec->waitFor("soon", 1, std::chrono::milliseconds(3000)));
         settle();
     }
+}
+
+// The thread used to hold task_mtx while it ran a task, and add_task/del_task take it, so a task
+// that scheduled or removed a task deadlocked the scheduler thread (#187)
+TEST_CASE("TaskScheduler lets a task add and remove tasks", "[utils][task_scheduler]")
+{
+    auto rec = listen<SchedEventQ>("added");
+    auto flag = std::make_shared<Flag>();
+    auto runs = std::make_shared<std::atomic<int>>(0);
+    satdump::TaskScheduler sched;
+    satdump::TaskScheduler *raw = &sched;
+    satdump::eventBus->register_handler<SchedEventP>(
+        [flag, runs, raw](SchedEventP e)
+        {
+            if (e.payload != 7)
+                return;
+            (*runs)++;
+            // Removes itself, so it does not run again even though it is due every second
+            raw->del_task("unit_test_self_removing");
+            raw->add_task("unit_test_added_by_task", std::make_shared<SchedEventQ>(SchedEventQ{8}), 0, 3600);
+            flag->raise();
+        });
+    sched.add_task("unit_test_self_removing", std::make_shared<SchedEventP>(SchedEventP{7}), 0, 1);
+    sched.start_thread();
+
+    REQUIRE(flag->wait(LONG_TIMEOUT));
+    // The task added from within the task runs too, so the thread is not stuck
+    REQUIRE(rec->waitFor("added", 1, LONG_TIMEOUT));
+    CHECK(rec->last_payload["added"] == 8);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    CHECK(*runs == 1);
+    CHECK(rec->count("added") == 1);
 }
