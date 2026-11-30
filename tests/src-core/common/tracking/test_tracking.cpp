@@ -150,3 +150,40 @@ TEST_CASE("SatelliteTracker from ephemeris interpolates position and velocity", 
     double r = std::sqrt(7000.0 * 7000.0 + 150.0 * 150.0 + 20.0 * 20.0);
     CHECK_THAT(g.alt, WithinAbs(r - 6378.137, 1.0));
 }
+
+TEST_CASE("SatelliteTracker from ephemeris observes like the orbit it samples", "[common][tracking][tracking]")
+{
+    // An ephemeris tracker has no orbit object, so get_observed_position must use the
+    // interpolated state vectors. Sample the ISS orbit every second, which linear interpolation
+    // follows to within a few metres, and compare the observations of both trackers.
+    satdump::SatelliteTracker tle_tracker(ISS_TLE);
+    nlohmann::json ephem = nlohmann::json::array();
+    for (int i = 0; i <= 400; i++)
+    {
+        predict_position p = tle_tracker.get_sat_position_at_raw(ISS_EPOCH_UNIX + i);
+        ephem.push_back({{"timestamp", ISS_EPOCH_UNIX + i},
+                         {"x", p.position[0]},
+                         {"y", p.position[1]},
+                         {"z", p.position[2]},
+                         {"vx", p.velocity[0]},
+                         {"vy", p.velocity[1]},
+                         {"vz", p.velocity[2]}});
+    }
+    satdump::SatelliteTracker ephem_tracker(ephem);
+
+    // Station under the satellite at epoch + 250; the queries stay clear of the zenith, where the
+    // azimuth is ill-conditioned, and within ~1000 km so the satellite is above the horizon
+    geodetic::geodetic_coords_t qth = tle_tracker.get_sat_position_at(ISS_EPOCH_UNIX + 250);
+    for (double t : {120.5, 200.0, 330.25})
+    {
+        INFO("t = epoch + " << t);
+        predict_observation ref = tle_tracker.get_observed_position(ISS_EPOCH_UNIX + t, qth.lat, qth.lon, 0.1);
+        predict_observation obs = ephem_tracker.get_observed_position(ISS_EPOCH_UNIX + t, qth.lat, qth.lon, 0.1);
+        CHECK(ref.elevation > 0);
+        CHECK_THAT(obs.range, WithinAbs(ref.range, 0.01));
+        CHECK_THAT(obs.range_rate, WithinAbs(ref.range_rate, 1e-3));
+        CHECK_THAT(obs.elevation * RAD_TO_DEG, WithinAbs(ref.elevation * RAD_TO_DEG, 0.01));
+        double daz = std::remainder(obs.azimuth - ref.azimuth, 2 * M_PI) * RAD_TO_DEG; // Wraps at 0/360
+        CHECK_THAT(daz, WithinAbs(0, 0.01));
+    }
+}
