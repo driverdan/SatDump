@@ -119,6 +119,22 @@ namespace
     {
         int payload;
     };
+    struct SchedEventP
+    {
+        int payload;
+    };
+    struct SchedEventQ
+    {
+        int payload;
+    };
+    struct SchedEventR
+    {
+        int payload;
+    };
+    struct SchedEventS
+    {
+        int payload;
+    };
 
     // Set from within a task, waited for by the test
     struct Flag
@@ -300,8 +316,8 @@ TEST_CASE("TaskScheduler stop waits for the running task and runs no more", "[ut
 }
 
 // A task may stop the scheduler, e.g. through exit() and exitSatDump(), or the crash handler
-// calling exit() on the thread that crashed. That must neither deadlock (the thread holds the
-// mutex while it runs a task, and cannot join itself) nor leave the thread using freed memory.
+// calling exit() on the thread that crashed. That must neither deadlock (the thread cannot join
+// itself) nor leave the thread using freed memory.
 TEST_CASE("TaskScheduler stop can be called repeatedly from within a task", "[utils][task_scheduler]")
 {
     auto flag = std::make_shared<Flag>();
@@ -458,5 +474,85 @@ TEST_CASE("TaskScheduler runs the earliest future task when several are pending"
 
         CHECK(rec->waitFor("soon", 1, std::chrono::milliseconds(3000)));
         settle();
+    }
+}
+
+// The thread used to hold task_mtx while it ran a task, and add_task/del_task take it, so a task
+// that scheduled or removed a task deadlocked the scheduler thread (#187)
+TEST_CASE("TaskScheduler lets a task add and remove tasks", "[utils][task_scheduler]")
+{
+    auto rec = listen<SchedEventQ>("added");
+    auto flag = std::make_shared<Flag>();
+    auto runs = std::make_shared<std::atomic<int>>(0);
+    satdump::TaskScheduler sched;
+    satdump::TaskScheduler *raw = &sched;
+    satdump::eventBus->register_handler<SchedEventP>(
+        [flag, runs, raw](SchedEventP e)
+        {
+            if (e.payload != 7)
+                return;
+            (*runs)++;
+            // Removes itself, so it does not run again even though it is due every second
+            raw->del_task("unit_test_self_removing");
+            raw->add_task("unit_test_added_by_task", std::make_shared<SchedEventQ>(SchedEventQ{8}), 0, 3600);
+            flag->raise();
+        });
+    sched.add_task("unit_test_self_removing", std::make_shared<SchedEventP>(SchedEventP{7}), 0, 1);
+    sched.start_thread();
+
+    REQUIRE(flag->wait(LONG_TIMEOUT));
+    // The task added from within the task runs too, so the thread is not stuck
+    REQUIRE(rec->waitFor("added", 1, LONG_TIMEOUT));
+    CHECK(rec->last_payload["added"] == 8);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    CHECK(*runs == 1);
+    CHECK(rec->count("added") == 1);
+}
+
+// A task replaced from within its own handler keeps the last_run it was given. It must not be
+// marked as just run, which would push it back by a whole interval (#187)
+TEST_CASE("TaskScheduler keeps the timing of a task that replaces itself", "[utils][task_scheduler]")
+{
+    SECTION("Replaced by an overdue task")
+    {
+        auto rec = listen<SchedEventR>("overdue");
+        satdump::TaskScheduler sched;
+        satdump::TaskScheduler *raw = &sched;
+        satdump::eventBus->register_handler<SchedEventR>(
+            [raw](SchedEventR e)
+            {
+                // Replaced by a new event that is already due, then due again only in an hour
+                if (e.payload == 1)
+                    raw->add_task("unit_test_replaced_overdue", std::make_shared<SchedEventR>(SchedEventR{2}), 0, 3600);
+            });
+        sched.add_task("unit_test_replaced_overdue", std::make_shared<SchedEventR>(SchedEventR{1}), 0, 3600);
+        sched.start_thread();
+
+        REQUIRE(rec->waitFor("overdue", 2, std::chrono::milliseconds(5000)));
+        CHECK(rec->last_payload["overdue"] == 2);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        CHECK(rec->count("overdue") == 2);
+    }
+
+    SECTION("Replaced with the same event, due again soon")
+    {
+        auto rec = listen<SchedEventS>("soon_again");
+        satdump::TaskScheduler sched;
+        satdump::TaskScheduler *raw = &sched;
+        auto evt = std::make_shared<SchedEventS>(SchedEventS{3});
+        auto runs = std::make_shared<std::atomic<int>>(0);
+        satdump::eventBus->register_handler<SchedEventS>(
+            [raw, evt, runs](SchedEventS e)
+            {
+                // Same event and interval, but due again in about 2 s instead of in an hour
+                if (e.payload == 3 && ++(*runs) == 1)
+                    raw->add_task("unit_test_replaced_soon", evt, time(nullptr) - 3598, 3600);
+            });
+        sched.add_task("unit_test_replaced_soon", evt, 0, 3600);
+        sched.start_thread();
+
+        REQUIRE(rec->waitFor("soon_again", 2, std::chrono::milliseconds(8000)));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        CHECK(rec->count("soon_again") == 2);
     }
 }
