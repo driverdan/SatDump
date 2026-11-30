@@ -2607,7 +2607,7 @@ dc1394_bayer_AHD_uint16(const uint16_t *B2R_RESTRICT bayer,
                 memset(sum, 0, sizeof sum);
                 for (y = row - 1; y != row + 2; y++)
                     for (x = col - 1; x != col + 2; x++)
-                        if ((int)y < height && (int)x < width)
+                        if (y < (unsigned)height && x < (unsigned)width)
                         {
                             f = FC(y, x);
                             sum[f] += dst[(y * width + x) * 3 + f]; /* [SA] */
