@@ -4,6 +4,7 @@
 #include "xrit_support/xrit_test_helpers.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <tuple>
 
 using namespace xrit_test;
 namespace xr = satdump::xrit;
@@ -53,6 +54,48 @@ TEST_CASE("identifyXRITFIle keeps a GOES segment of an image of 0 segments as an
     REQUIRE(info.image_navigation_record);
     CHECK(info.image_navigation_record->line_offset == 100);
     CHECK(log.contains("File GOES15_SEGMENT.lrit has 0 segments in its segment identification header", slog::LOG_WARN));
+}
+
+namespace
+{
+    // 24228 days after 1958-01-01 is 2024-05-02, 1714608000 as Unix time
+    const uint16_t CCSDS_DAYS = 24228;
+    const time_t CCSDS_TIME = 1714608000 + 3600;
+    const time_t FRAME_START_TIME = 1714608000 + 7200 + 21;
+
+    xr::XRITFile goesFile(uint16_t product_id, const std::string &filename, const std::string &ancillary_text)
+    {
+        std::vector<Bytes> records = {imageStructureRecord(8, 16, 4, 0), annotationRecord(filename), timeStampRecord(CCSDS_DAYS, 3600 * 1000), noaaRecord(product_id, 1, 0, 0),
+                                      segmentIdentificationRecord(1, 0, 0, 0, 1, 16, 4)};
+        if (ancillary_text != "")
+            records.push_back(ancillaryTextRecord(ancillary_text));
+        return parsedFile(lritFile(0, records, Bytes(64, 1)));
+    }
+
+    const std::string ABI_FILENAME = "OR_ABI-L2-CMIPF-M6C13_G16_s20241231200021_e20241231209329_c20241231209384.lrit";
+} // namespace
+
+TEST_CASE("identifyXRITFIle times a GOES image by its CCSDS time stamp when it has no frame start time", "[plugins][xrit_support][identify]")
+{
+    // Without the default, the time stays -1 and images of different times share a group
+    auto [product_id, filename, ancillary_text] = GENERATE(std::make_tuple(16, ABI_FILENAME, std::string("Region = Full Disk")), std::make_tuple(15, std::string("GOES15_IMAGE.lrit"), std::string("")),
+                                                           std::make_tuple(15, std::string("GOES15_IMAGE.lrit"), std::string("Satellite = GOES-15")));
+    auto file = goesFile(product_id, filename, ancillary_text);
+    auto info = xr::identifyXRITFIle(file);
+
+    CHECK(info.timestamp == CCSDS_TIME);
+    CHECK(info.groupid == std::to_string(product_id) + "_" + std::to_string(CCSDS_TIME));
+    CHECK(info.seg_groupid == info.channel + "_" + std::to_string(product_id) + "_" + std::to_string(CCSDS_TIME));
+}
+
+TEST_CASE("identifyXRITFIle times a GOES image by its frame start time when it has one", "[plugins][xrit_support][identify]")
+{
+    auto [product_id, filename] = GENERATE(std::make_pair(16, ABI_FILENAME), std::make_pair(15, std::string("GOES15_IMAGE.lrit")));
+    auto file = goesFile(product_id, filename, "Time of frame start = 2024-05-02T02:00:21.4Z;Region = Full Disk");
+    auto info = xr::identifyXRITFIle(file);
+
+    CHECK(info.timestamp == FRAME_START_TIME);
+    CHECK(info.groupid == std::to_string(product_id) + "_" + std::to_string(FRAME_START_TIME));
 }
 
 namespace

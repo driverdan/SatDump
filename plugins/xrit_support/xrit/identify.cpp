@@ -230,8 +230,8 @@ namespace satdump
                         {
                             std::string scanTime = ancillary_record.meta["Time of frame start"];
                             strptime(scanTime.c_str(), "%Y-%m-%dT%H:%M:%S", &scanTimestamp);
-                            i.timestamp = timegm(&scanTimestamp);
                         }
+                        i.timestamp = timegm(&scanTimestamp);
                     }
                     else
                     {
@@ -291,8 +291,8 @@ namespace satdump
                     {
                         std::string scanTime = ancillary_record.meta["Time of frame start"];
                         strptime(scanTime.c_str(), "%Y-%m-%dT%H:%M:%S", &scanTimestamp);
-                        i.timestamp = timegm(&scanTimestamp);
                     }
+                    i.timestamp = timegm(&scanTimestamp);
 
                     // Group parsing
                     i.groupid = std::to_string(noaa_header.product_id) + "_" + std::to_string((time_t)i.timestamp);
