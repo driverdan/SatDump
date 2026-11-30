@@ -1,4 +1,5 @@
 #include "common/ccsds/ccsds.h"
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <vector>
@@ -253,27 +254,82 @@ TEST_CASE("crcCheckCCITT with only the CRC in the payload covers just the header
     CHECK(ccsds::crcCheckCCITT(pkt));
 }
 
-// Bug: ccsds.cpp:132 `return crc ^ 0xFFFFFFFF == crc2;` parses as `crc ^ (0xFFFFFFFF == crc2)`,
-// so the function returns true for essentially any CRC field. (The loop also mixes the
-// reflected polynomial 0xEDB88320 with MSB-first shifting of a 16-bit data word.)
-TEST_CASE("crcCheckHLDC32 cannot accept two different CRC values for the same data", "[common][ccsds][crc][!shouldfail]")
+// GK-2A UHRIT packets: 8-byte secondary header, user data, then a big-endian CRC-32/ISO-HDLC
+// of the user data only. The CRC of "123456789" is the standard check value 0xCBF43926.
+TEST_CASE("crcCheckHLDC32 accepts a correct CRC-32/ISO-HDLC trailer over the user data and rejects corruption", "[common][ccsds][crc]")
 {
-    std::vector<uint8_t> payload = {0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0, 0, 0, 0};
+    std::vector<uint8_t> payload = {0x24, 0x5C, 0x02, 0x2C, 0x4C, 0xDD, 0x00, 0x00, // Secondary header
+                                    '1', '2', '3', '4', '5', '6', '7', '8', '9',     // User data
+                                    0xCB, 0xF4, 0x39, 0x26};                         // CRC
+    ccsds::CCSDSPacket pkt = makePacket(0x001, 0, payload);
+    CHECK(ccsds::crcCheckHLDC32(pkt));
+
+    SECTION("a flipped user data bit is detected")
+    {
+        pkt.payload[12] ^= 0x01;
+        CHECK_FALSE(ccsds::crcCheckHLDC32(pkt));
+    }
+
+    SECTION("a flipped CRC bit is detected")
+    {
+        pkt.payload[pkt.payload.size() - 1] ^= 0x80;
+        CHECK_FALSE(ccsds::crcCheckHLDC32(pkt));
+    }
+
+    SECTION("a little-endian CRC is rejected")
+    {
+        std::reverse(pkt.payload.end() - 4, pkt.payload.end());
+        CHECK_FALSE(ccsds::crcCheckHLDC32(pkt));
+    }
+
+    SECTION("a CRC without the final XOR is rejected")
+    {
+        for (int i = 1; i <= 4; i++)
+            pkt.payload[pkt.payload.size() - i] ^= 0xFF;
+        CHECK_FALSE(ccsds::crcCheckHLDC32(pkt));
+    }
+
+    SECTION("the primary and secondary headers are not covered")
+    {
+        pkt.header.raw[3] ^= 0x01;
+        pkt.payload[0] ^= 0xFF;
+        CHECK(ccsds::crcCheckHLDC32(pkt));
+    }
+}
+
+TEST_CASE("crcCheckHLDC32 without a secondary header covers the whole payload", "[common][ccsds][crc]")
+{
+    std::vector<uint8_t> payload = {'1', '2', '3', '4', '5', '6', '7', '8', '9', 0xCB, 0xF4, 0x39, 0x26};
+    ccsds::CCSDSPacket pkt = makePacket(0x001, 0, payload);
+    pkt.header.secondary_header_flag = false;
+    pkt.encodeHDR();
+    CHECK(ccsds::crcCheckHLDC32(pkt));
+}
+
+TEST_CASE("crcCheckHLDC32 cannot accept two different CRC values for the same data", "[common][ccsds][crc]")
+{
+    std::vector<uint8_t> payload = {0, 0, 0, 0, 0, 0, 0, 0, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0, 0, 0, 0};
 
     ccsds::CCSDSPacket a = makePacket(0x200, 5, payload);
-    a.payload[6] = 0x00;
-    a.payload[7] = 0x00;
-    a.payload[8] = 0x00;
-    a.payload[9] = 0x00;
 
     ccsds::CCSDSPacket b = makePacket(0x200, 5, payload);
-    b.payload[6] = 0x12;
-    b.payload[7] = 0x34;
-    b.payload[8] = 0x56;
-    b.payload[9] = 0x78;
+    b.payload[14] = 0x12;
+    b.payload[15] = 0x34;
+    b.payload[16] = 0x56;
+    b.payload[17] = 0x78;
 
     // Whatever the CRC convention, at most one of these trailers can be right
     CHECK_FALSE((ccsds::crcCheckHLDC32(a) && ccsds::crcCheckHLDC32(b)));
+}
+
+TEST_CASE("crcCheckHLDC32 rejects a payload too short to hold the secondary header and CRC", "[common][ccsds][crc]")
+{
+    // Before the fix, this read the CRC from inside the secondary header
+    ccsds::CCSDSPacket pkt = makePacket(0x001, 0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+    CHECK_FALSE(ccsds::crcCheckHLDC32(pkt));
+
+    pkt.payload.clear();
+    CHECK_FALSE(ccsds::crcCheckHLDC32(pkt));
 }
 
 TEST_CASE("crcCheckVerticalParity checks the XOR of all 16-bit words", "[common][ccsds][crc]")

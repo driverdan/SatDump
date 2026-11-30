@@ -110,26 +110,30 @@ namespace ccsds
 
     bool crcCheckHLDC32(CCSDSPacket &pkt)
     {
+        // CRC-32/ISO-HDLC (reflected, init and final XOR 0xFFFFFFFF), stored big-endian.
+        // Checked against recorded GK-2A UHRIT packets: it only covers the user data,
+        // not the primary header or the 8-byte secondary header.
+        int start = pkt.header.secondary_header_flag ? 8 : 0;
+        if ((int)pkt.payload.size() < start + 4)
+            return false;
+
         uint32_t crc2 = pkt.payload[pkt.payload.size() - 4] << 24 | pkt.payload[pkt.payload.size() - 3] << 16 | pkt.payload[pkt.payload.size() - 2] << 8 | pkt.payload[pkt.payload.size() - 1];
         uint32_t crc = 0xFFFFFFFF;
 
-        const int HDLC_CRC_GEN = 0xEDB88320;
-        for (int j = 0; j < (int)pkt.payload.size() + 6 - 4; j++)
+        const uint32_t HDLC_CRC_GEN = 0xEDB88320;
+        for (int j = start; j < (int)pkt.payload.size() - 4; j++)
         {
-            uint8_t val = j < 6 ? pkt.header.raw[j] : pkt.payload[j - 6];
-
-            unsigned short dataByte = static_cast<unsigned short>(val) << 8;
-            for (int i = 8; i > 0; i--)
+            crc ^= pkt.payload[j];
+            for (int i = 0; i < 8; i++)
             {
-                if ((dataByte ^ crc) & 0x80000000)
-                    crc = (crc << 1) ^ HDLC_CRC_GEN;
+                if (crc & 1)
+                    crc = (crc >> 1) ^ HDLC_CRC_GEN;
                 else
-                    crc <<= 1;
-                dataByte <<= 1;
+                    crc >>= 1;
             }
         }
 
-        return crc ^ 0xFFFFFFFF == crc2;
+        return (crc ^ 0xFFFFFFFF) == crc2;
     }
 
     bool crcCheckVerticalParity(CCSDSPacket &pkt)

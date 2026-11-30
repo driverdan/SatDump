@@ -64,6 +64,9 @@ namespace ccsds
 
     /**
      * @brief Check a CCSDS Packet's HDLC CRC-32 (if present)
+     * As used by GK-2A UHRIT: the last 4 payload bytes hold the CRC
+     * (big-endian) of the user data, excluding the primary header and,
+     * if present, the 8-byte secondary header.
      *
      * @param pkt Space Packet
      * @return true if valid
