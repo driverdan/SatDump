@@ -2,6 +2,7 @@
 #include "dsp/io/file_source.h"
 #include "dsp/ndsp_test_helpers.h"
 #include <catch2/catch_test_macros.hpp>
+#include <cstring>
 
 using namespace satdump::ndsp;
 
@@ -42,11 +43,9 @@ TEST_CASE("ndsp FileSourceBlock reads the file in buffer_size chunks", "[dsp][io
     REQUIRE(ndsp_test::configure(*b, {{"file", tf.str()}, {"buffer_size", 256}}) == Block::RES_OK);
     auto r = runSource(b);
 
-    // The file content comes first, in order (what follows is covered by the bug test below)
-    REQUIRE(r.data.size() >= data.size());
-    CHECK(std::vector<float>(r.data.begin(), r.data.begin() + data.size()) == data);
-    for (auto s : r.sizes)
-        CHECK(s == 256);
+    // 1000 = 3 * 256 + 232: three full buffers, then the rest
+    CHECK(r.data == data);
+    CHECK(r.sizes == std::vector<uint32_t>{256, 256, 256, 232});
     CHECK(r.propagating_terminators == 1);
     CHECK(b->d_filesize == data.size() * sizeof(float));
     CHECK(b->is_async());
@@ -127,12 +126,8 @@ TEST_CASE("ndsp FileSourceBlock id and config round-trip", "[dsp][io][file_sourc
     CHECK_THROWS(b.set_cfg("x", 1));
 }
 
-// Bug: file_source.cpp:32, the output size is always d_buffer_size instead of
-// the number of samples actually read (file_reader.gcount()), so the last
-// partial buffer is padded with stale data, and as EOF is only detected after
-// a short read, a file whose size is a multiple of buffer_size gets a whole
-// extra buffer of stale data.
-TEST_CASE("ndsp FileSourceBlock outputs exactly the samples of a partial last buffer", "[dsp][io][file_source][!shouldfail]")
+// Issue #252: the last buffer used to be padded to buffer_size with stale data
+TEST_CASE("ndsp FileSourceBlock outputs exactly the samples of a partial last buffer", "[dsp][io][file_source]")
 {
     ndsp_test::TempFile tf;
     ndsp_test::writeBytes(tf.str(), std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
@@ -141,10 +136,14 @@ TEST_CASE("ndsp FileSourceBlock outputs exactly the samples of a partial last bu
     b->set_cfg("buffer_size", 4);
     auto r = runSource(b);
     CHECK(r.data.size() == 10);
+    CHECK(r.data == std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
+    CHECK(r.sizes == std::vector<uint32_t>{4, 4, 2});
+    CHECK(r.propagating_terminators == 1);
 }
 
-// Bug: file_source.cpp:32, same as above (whole extra buffer of stale data).
-TEST_CASE("ndsp FileSourceBlock outputs exactly the samples of a buffer-aligned file", "[dsp][io][file_source][!shouldfail]")
+// Issue #252: a file that is a whole number of buffers used to get an extra
+// buffer of stale data, as EOF is only seen after a short (here empty) read
+TEST_CASE("ndsp FileSourceBlock outputs exactly the samples of a buffer-aligned file", "[dsp][io][file_source]")
 {
     ndsp_test::TempFile tf;
     ndsp_test::writeBytes(tf.str(), std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8});
@@ -153,6 +152,100 @@ TEST_CASE("ndsp FileSourceBlock outputs exactly the samples of a buffer-aligned 
     b->set_cfg("buffer_size", 4);
     auto r = runSource(b);
     CHECK(r.data.size() == 8);
+    CHECK(r.data == std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8});
+    CHECK(r.sizes == std::vector<uint32_t>{4, 4});
+    CHECK(r.propagating_terminators == 1);
+}
+
+namespace
+{
+    // Writes data to a file, reads it back with a FileSourceBlock<T> and
+    // checks that exactly the file's samples come out, in buffer_size chunks
+    template <typename T>
+    void checkExactRead(const std::vector<T> &data, int buffer_size)
+    {
+        ndsp_test::TempFile tf;
+        ndsp_test::writeBytes(tf.str(), data);
+        auto b = std::make_shared<FileSourceBlock<T>>();
+        b->set_cfg("file", tf.str());
+        b->set_cfg("buffer_size", buffer_size);
+        auto r = runSource(b);
+        REQUIRE(r.data.size() == data.size());
+        for (size_t i = 0; i < data.size(); i++)
+            REQUIRE(memcmp(&r.data[i], &data[i], sizeof(T)) == 0);
+        std::vector<uint32_t> sizes;
+        for (size_t left = data.size(); left > 0; left -= std::min<size_t>(left, buffer_size))
+            sizes.push_back((uint32_t)std::min<size_t>(left, buffer_size));
+        CHECK(r.sizes == sizes);
+        CHECK(r.propagating_terminators == 1);
+    }
+} // namespace
+
+TEST_CASE("ndsp FileSourceBlock outputs exactly the file for every sample type", "[dsp][io][file_source]")
+{
+    auto c = ndsp_test::randomComplex(37, 63);
+    std::vector<float> f(37);
+    std::vector<int16_t> s16(37);
+    std::vector<int8_t> s8(37);
+    std::vector<uint8_t> u8(37);
+    for (size_t i = 0; i < 37; i++)
+    {
+        f[i] = (float)i * 0.25f - 3.0f;
+        s16[i] = (int16_t)(i * 1777 - 30000);
+        s8[i] = (int8_t)(i * 7 - 128);
+        u8[i] = (uint8_t)(i * 11);
+    }
+
+    for (int bs : {1, 8, 37, 64})
+    {
+        INFO("buffer_size " << bs);
+        // Partial last buffer (8), aligned (1, 37) and a single short buffer (64)
+        checkExactRead(c, bs);
+        checkExactRead(f, bs);
+        checkExactRead(s16, bs);
+        checkExactRead(s8, bs);
+        checkExactRead(u8, bs);
+        // Aligned to a buffer of 8
+        checkExactRead(std::vector<complex_t>(c.begin(), c.begin() + 32), bs);
+        checkExactRead(std::vector<int16_t>(s16.begin(), s16.begin() + 32), bs);
+        checkExactRead(std::vector<uint8_t>(u8.begin(), u8.begin() + 32), bs);
+    }
+}
+
+TEST_CASE("ndsp FileSourceBlock with an empty file only sends a terminator", "[dsp][io][file_source]")
+{
+    checkExactRead(std::vector<float>{}, 16);
+    checkExactRead(std::vector<complex_t>{}, 16);
+    checkExactRead(std::vector<uint8_t>{}, 16);
+}
+
+TEST_CASE("ndsp FileSourceBlock drops a trailing partial sample", "[dsp][io][file_source]")
+{
+    // 3 complex samples (24 bytes) plus 5 bytes that do not make a whole one
+    auto c = ndsp_test::randomComplex(3, 64);
+    std::vector<uint8_t> bytes((uint8_t *)c.data(), (uint8_t *)(c.data() + c.size()));
+    for (int i = 0; i < 5; i++)
+        bytes.push_back(0xAA);
+    ndsp_test::TempFile tf;
+    ndsp_test::writeBytes(tf.str(), bytes);
+
+    auto b = std::make_shared<FileSourceBlock<complex_t>>();
+    b->set_cfg("file", tf.str());
+    b->set_cfg("buffer_size", 2);
+    auto r = runSource(b);
+    REQUIRE(r.data.size() == 3);
+    for (size_t i = 0; i < 3; i++)
+        CHECK(ndsp_test::sameBits(r.data[i], c[i]));
+    CHECK(r.sizes == std::vector<uint32_t>{2, 1});
+
+    ndsp_test::TempFile tf2;
+    ndsp_test::writeBytes(tf2.str(), std::vector<uint8_t>{1, 2, 3});
+    auto b2 = std::make_shared<FileSourceBlock<int16_t>>();
+    b2->set_cfg("file", tf2.str());
+    b2->set_cfg("buffer_size", 4);
+    auto r2 = runSource(b2);
+    CHECK(r2.data.size() == 1);
+    CHECK(r2.sizes == std::vector<uint32_t>{1});
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -221,9 +314,8 @@ TEST_CASE("ndsp FileSinkBlock id and config round-trip", "[dsp][io][file_sink]")
 TEST_CASE("ndsp FileSourceBlock to FileSinkBlock copies a file", "[dsp][io][file_source][file_sink]")
 {
     ndsp_test::TempFile src, dst;
-    // Multiple of the buffer size, and the extra stale buffer (see bug above)
-    // is avoided by checking the prefix only
-    std::vector<uint8_t> data(4096);
+    // Not a multiple of the buffer size
+    std::vector<uint8_t> data(4096 + 100);
     for (size_t i = 0; i < data.size(); i++)
         data[i] = (uint8_t)(i * 7);
     ndsp_test::writeBytes(src.str(), data);
@@ -239,6 +331,5 @@ TEST_CASE("ndsp FileSourceBlock to FileSinkBlock copies a file", "[dsp][io][file
     REQUIRE(ndsp_test::stopBlock(sink));
     REQUIRE(ndsp_test::stopBlock(source));
     auto back = ndsp_test::readBytes<uint8_t>(dst.str());
-    REQUIRE(back.size() >= data.size());
-    CHECK(std::vector<uint8_t>(back.begin(), back.begin() + data.size()) == data);
+    CHECK(back == data);
 }
