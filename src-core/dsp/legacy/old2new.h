@@ -15,7 +15,8 @@ namespace satdump
             bool work();
 
         public:
-            bool old_stream_exit = false;
+            // Set from another thread to make work() send a terminator and exit
+            std::atomic<bool> old_stream_exit = false;
             std::shared_ptr<dsp::stream<T>> old_stream;
 
         public:

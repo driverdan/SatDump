@@ -174,7 +174,8 @@ namespace satdump
             void link(Block *ptr, int output_index, int input_index, int nbuf) { set_input(ptr->get_output(output_index, nbuf), input_index); }
 
         private:
-            bool blk_should_run;
+            // Set and cleared from the caller's thread, read by run() and is_work_running()
+            std::atomic<bool> blk_should_run;
             std::mutex blk_th_mtx;
             std::thread blk_th;
             void run()
@@ -188,8 +189,9 @@ namespace satdump
             /**
              * @brief Used to signal to a block it should exit in order
              * to stop(). Usually only needed in sources.
+             * Set by stop() from the caller's thread while work() reads it.
              */
-            bool work_should_exit;
+            std::atomic<bool> work_should_exit;
 
             /**
              * @brief The actual looping work function meant to handle
