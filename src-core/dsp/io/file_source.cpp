@@ -29,8 +29,14 @@ namespace satdump
 
                 file_reader.read((char *)obuf, d_buffer_size * sizeof(T));
 
-                oblk.size = d_buffer_size;
-                outputs[0].fifo->wait_enqueue(oblk);
+                // Only output what was actually read. The last read of a file
+                // can be short, or empty if the file size is a multiple of
+                // the buffer size. A trailing partial sample is dropped.
+                oblk.size = file_reader.gcount() / sizeof(T);
+                if (oblk.size > 0)
+                    outputs[0].fifo->wait_enqueue(oblk);
+                else
+                    outputs[0].fifo->free(oblk);
 
                 d_progress = file_reader.tellg();
             }
