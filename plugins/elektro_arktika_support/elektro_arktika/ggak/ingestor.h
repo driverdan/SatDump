@@ -107,9 +107,11 @@ namespace elektro_arktika
                 if (!fin.good())
                     return;
 
+                fin.peek(); // Sets EOF on an empty file, so the read loop does not run at all
                 while (!fin.eof())
                 {
                     fin.read((char *)&frm, 224);
+                    fin.peek(); // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
 
                     if (frm.id == 48)
                     {
@@ -157,9 +159,11 @@ namespace elektro_arktika
                         if (!fin.good())
                             continue;
 
+                        fin.peek(); // Sets EOF on an empty file, so the read loop does not run at all
                         while (!fin.eof())
                         {
                             fin.read((char *)&frm, 224);
+                            fin.peek(); // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
 
                             if (frm.id == 48)
                             {

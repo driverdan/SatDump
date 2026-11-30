@@ -31,6 +31,7 @@ namespace meteor
         {
             filesize = getFilesize(d_input_file);
             std::ifstream data_in(d_input_file, std::ios::binary);
+            data_in.peek(); // Sets EOF on an empty file, so the read loop does not run at all
 
             logger->info("Using input frames %s", d_input_file.c_str());
 
@@ -55,6 +56,7 @@ namespace meteor
             {
                 // Read buffer
                 data_in.read((char *)&cadu, 1024);
+                data_in.peek(); // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
 
                 std::vector<std::vector<uint8_t>> msumr_frames;
                 std::vector<std::vector<uint8_t>> mtvza_frames, mtvza_frames2;

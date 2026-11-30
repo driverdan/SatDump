@@ -62,7 +62,10 @@ namespace meteor
         else
             filesize = 0;
         if (input_data_type == DATA_FILE)
+        {
             data_in = std::ifstream(d_input_file, std::ios::binary);
+            data_in.peek(); // Sets EOF on an empty file, so the read loop does not run at all
+        }
         data_out = std::ofstream(d_output_file_hint + ".frm", std::ios::binary);
         d_output_file = d_output_file_hint + ".frm";
 

@@ -54,11 +54,23 @@ namespace satdump
                     buffer[i] = bit ? 70 : -70;
                     tmp_hard_buff_pos++;
                 }
+
+                // Once every bit read so far has been handed out, look ahead so EOF is set
+                // if the file has nothing more (see below). Not earlier, as the callers stop
+                // on EOF and the bits still in the buffer would be lost.
+                if (input_data_type == pipeline::DATA_FILE && tmp_hard_buff_pos == 1024 * 8)
+                    data_in.peek();
             }
             else
             {
                 if (input_data_type == pipeline::DATA_FILE)
+                {
                     data_in.read((char *)buffer, length);
+                    // Look ahead so EOF is set right after the last byte is read. Callers loop
+                    // on !eof(), so otherwise they would run once more, get nothing from the
+                    // read and process the previous buffer a second time.
+                    data_in.peek();
+                }
                 else
                     input_fifo->read((uint8_t *)buffer, length);
             }

@@ -139,7 +139,10 @@ namespace meteor
         else
             filesize = 0;
         if (input_data_type == DATA_FILE)
+        {
             data_in = std::ifstream(d_input_file, std::ios::binary);
+            data_in.peek(); // Sets EOF on an empty file, so the read loop does not run at all
+        }
         data_out = std::ofstream(d_output_file_hint + ".frm", std::ios::binary);
         d_output_file = d_output_file_hint + ".frm";
 
@@ -180,7 +183,10 @@ namespace meteor
             if (convert_from_hard)
             {
                 if (input_data_type == DATA_FILE)
+                {
                     data_in.read((char *)soft_buffer, BUFFER_SIZE / 8);
+                    data_in.peek(); // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
+                }
                 else
                     input_fifo->read((uint8_t *)soft_buffer, BUFFER_SIZE / 8);
 

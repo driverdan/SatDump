@@ -27,9 +27,10 @@ namespace satdump
         dsp::Random r;
 
         uint8_t buf;
-        while (!din.eof())
+        // Stops on the read that hits the end, which got no byte. Looping on !din.eof()
+        // converted the last byte a second time.
+        while (din.read((char *)&buf, 1))
         {
-            din.read((char *)&buf, 1);
             for (int i = 7; i >= 0; i--)
             {
                 int8_t v = ((buf >> i) & 1) ? 50 : -50;

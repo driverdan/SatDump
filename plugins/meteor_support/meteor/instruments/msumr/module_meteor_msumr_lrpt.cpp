@@ -108,6 +108,7 @@ namespace meteor
         {
             filesize = getFilesize(d_input_file);
             std::ifstream data_in(d_input_file, std::ios::binary);
+            data_in.peek(); // Sets EOF on an empty file, so the read loop does not run at all
 
             std::string directory = d_output_file_hint.substr(0, d_output_file_hint.rfind('/')) + "/MSU-MR";
 
@@ -135,6 +136,7 @@ namespace meteor
             while (!data_in.eof())
             {
                 data_in.read((char *)&cadu, 1024);
+                data_in.peek(); // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
 
                 ccsds::ccsds_aos::VCDU vcdu = ccsds::ccsds_aos::parseVCDU(cadu);
 

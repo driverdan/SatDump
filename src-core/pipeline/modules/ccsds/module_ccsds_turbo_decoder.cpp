@@ -143,7 +143,10 @@ namespace satdump
                 else
                     filesize = 0;
                 if (input_data_type == DATA_FILE)
+                {
                     data_in = std::ifstream(d_input_file, std::ios::binary);
+                    data_in.peek(); // Sets EOF on an empty file, so the read loop does not run at all
+                }
                 data_out = std::ofstream(d_output_file_hint + ".cadu", std::ios::binary);
                 d_output_file = d_output_file_hint + ".cadu";
 
@@ -214,6 +217,12 @@ namespace satdump
                         else
                             input_fifo->read((uint8_t *)&buffer_soft[d_frame_size - best_pos], best_pos);
                     }
+
+                    // Look ahead once the frame is complete, so EOF is set right after the last
+                    // byte is read. Otherwise the loop runs once more, its read gets nothing and
+                    // the previous frame is decoded a second time.
+                    if (input_data_type == DATA_FILE)
+                        data_in.peek();
 
                     derand_ccsds_soft(&buffer_soft[d_asm_size], d_codeword_size);
                     volk_8i_s32f_convert_32f(buffer_floats, buffer_soft, 127.0, d_frame_size);
