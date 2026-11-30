@@ -302,10 +302,10 @@ TEST_CASE("CCSDSSimplePSKDecoderModule averages rs_avg over rs_i codewords", "[p
     CHECK(m->getModuleStats()["rs_avg"] == c.rs_avg);
 }
 
-// Bug: module_ccsds_simple_psk_decoder.cpp:135-140 : the loop runs while !data_in.eof(); when the input
-// length is an exact multiple of the read size, the final read returns nothing but the previous
-// (stale) buffer is processed again, so the last CADU is emitted twice.
-TEST_CASE("CCSDSSimplePSKDecoderModule emits each CADU once for frame-aligned input", "[pipeline][modules][ccsds_simple_psk_decoder][!shouldfail]")
+// The loop runs while !data_in.eof(). When the input length is an exact multiple of the read size,
+// EOF used to be set only by a further read that got nothing, after which the previous buffer was
+// processed again and the last CADU emitted twice (#257).
+TEST_CASE("CCSDSSimplePSKDecoderModule emits each CADU once for frame-aligned input", "[pipeline][modules][ccsds_simple_psk_decoder]")
 {
     TempDir tmp("pipe_ccsds");
     auto cadus = makeCadus(6, 13);
@@ -315,4 +315,29 @@ TEST_CASE("CCSDSSimplePSKDecoderModule emits each CADU once for frame-aligned in
     auto m = runDecoder(input, tmp.file("out"), bpskParams());
     auto out = readBytes(m->getOutput());
     CHECK(out.size() / CADU_BYTES == cadus.size());
+    CHECK(out == concat(cadus));
+}
+
+TEST_CASE("CCSDSSimplePSKDecoderModule emits each CADU once for frame-aligned hard symbols", "[pipeline][modules][ccsds_simple_psk_decoder]")
+{
+    TempDir tmp("pipe_ccsds");
+    // 8 CADUs of 128 bytes are exactly one 1024 byte block of the hard symbol reader
+    auto cadus = makeCadus(8, 15);
+    std::string input = tmp.file("in.bin");
+    writeBytes(input, concat(cadus));
+
+    auto params = bpskParams();
+    params["hard_symbols"] = true;
+    auto m = runDecoder(input, tmp.file("out"), params);
+    CHECK(readBytes(m->getOutput()) == concat(cadus));
+}
+
+TEST_CASE("CCSDSSimplePSKDecoderModule outputs nothing for an empty input file", "[pipeline][modules][ccsds_simple_psk_decoder]")
+{
+    TempDir tmp("pipe_ccsds");
+    std::string input = tmp.file("in.soft");
+    writeBytes(input, std::vector<uint8_t>{});
+
+    auto m = runDecoder(input, tmp.file("out"), bpskParams());
+    CHECK(readBytes(m->getOutput()).empty());
 }

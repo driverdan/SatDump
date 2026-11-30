@@ -36,7 +36,10 @@ namespace noaa
             filesize = 0;
 
         if (input_data_type == satdump::pipeline::DATA_FILE)
+        {
             data_in = std::ifstream(d_input_file, std::ios::binary);
+            data_in.peek(); // Sets EOF on an empty file, so the read loop does not run at all
+        }
 
         if (backward)
             data_out = std::ofstream(d_output_file_hint + ".frm.tmp", std::ios::binary);
@@ -65,7 +68,10 @@ namespace noaa
         while (input_data_type == satdump::pipeline::DATA_FILE ? !data_in.eof() : input_active.load())
         {
             if (input_data_type == satdump::pipeline::DATA_FILE)
+            {
                 data_in.read((char *)soft_buffer, BUFSIZE);
+                data_in.peek(); // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
+            }
             else
                 input_fifo->read((uint8_t *)soft_buffer, BUFSIZE);
 

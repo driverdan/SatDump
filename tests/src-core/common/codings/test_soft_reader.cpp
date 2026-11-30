@@ -50,6 +50,9 @@ TEST_CASE("SoftSymbolReader reads soft symbols straight from a file stream", "[c
         INFO("first mismatch at symbol " << first);
         REQUIRE(mismatches == 0);
     }
+    // The reader looked ahead and found the end, which sets EOF (and makes tellg() fail)
+    CHECK(in.eof());
+    in.clear();
     CHECK(in.tellg() == 3000);
 }
 
@@ -134,7 +137,10 @@ TEST_CASE("SoftSymbolReader converts hard symbols from a file stream, starting w
     }
     INFO("first mismatch at symbol " << first);
     REQUIRE(mismatches == 0);
-    // Nothing was read ahead of what was asked for
+    // Nothing was read ahead of what was asked for. Having handed out the last bit, the reader
+    // looked ahead and found the end, which sets EOF (and makes tellg() fail).
+    CHECK(in.eof());
+    in.clear();
     CHECK(in.tellg() == (std::streampos)content.size());
 }
 
@@ -160,4 +166,117 @@ TEST_CASE("SoftSymbolReader converts hard symbols from a ring buffer in stream m
             first = i;
     INFO("first mismatch at symbol " << first);
     REQUIRE(mismatches == 0);
+}
+
+// The modules loop while !eof(), so EOF has to be set by the read that takes the last byte.
+// Otherwise they run once more, that read gets nothing, and the previous buffer is processed twice.
+TEST_CASE("SoftSymbolReader sets EOF when a soft read takes the last byte of a file", "[common][codings][soft_reader]")
+{
+    std::string content = makeSoftString(2000);
+    std::istringstream in(content);
+    std::shared_ptr<dsp::RingBuffer<uint8_t>> fifo;
+    satdump::pipeline::ModuleDataType type = satdump::pipeline::DATA_FILE;
+    nlohmann::json params = nlohmann::json::object();
+
+    satdump::SoftSymbolReader reader(in, fifo, type, params);
+    std::vector<int8_t> buf(1000);
+
+    reader.readSoftSymbols(buf.data(), 1000);
+    CHECK_FALSE(in.eof());
+
+    reader.readSoftSymbols(buf.data(), 1000);
+    CHECK(in.eof());
+    for (int i = 0; i < 1000; i++)
+        REQUIRE(buf[i] == (int8_t)content[1000 + i]);
+}
+
+TEST_CASE("SoftSymbolReader hands out a partial last soft buffer and sets EOF", "[common][codings][soft_reader]")
+{
+    std::string content = makeSoftString(1500);
+    std::istringstream in(content);
+    std::shared_ptr<dsp::RingBuffer<uint8_t>> fifo;
+    satdump::pipeline::ModuleDataType type = satdump::pipeline::DATA_FILE;
+    nlohmann::json params = nlohmann::json::object();
+
+    satdump::SoftSymbolReader reader(in, fifo, type, params);
+    std::vector<int8_t> buf(1000);
+
+    reader.readSoftSymbols(buf.data(), 1000);
+    CHECK_FALSE(in.eof());
+
+    reader.readSoftSymbols(buf.data(), 1000);
+    CHECK(in.eof());
+    for (int i = 0; i < 500; i++)
+        REQUIRE(buf[i] == (int8_t)content[1000 + i]);
+}
+
+TEST_CASE("SoftSymbolReader sets EOF once the last hard symbol of a file is handed out", "[common][codings][soft_reader]")
+{
+    // 2 blocks' worth (the reader works in 1024 byte blocks)
+    std::string content = makeHardBytes(2 * 1024);
+    std::istringstream in(content);
+    std::shared_ptr<dsp::RingBuffer<uint8_t>> fifo;
+    satdump::pipeline::ModuleDataType type = satdump::pipeline::DATA_FILE;
+    nlohmann::json params = {{"hard_symbols", true}};
+
+    satdump::SoftSymbolReader reader(in, fifo, type, params);
+
+    // 1024 symbols at a time, so the last call ends exactly at the end of the file
+    const size_t total = content.size() * 8;
+    const size_t chunk = 1024;
+    std::vector<int8_t> buf(chunk);
+    size_t pos = 0, mismatches = 0, first = 0;
+    while (pos < total)
+    {
+        // The last block is read from the file well before its bits are all handed out,
+        // so EOF must not be set before the last call
+        REQUIRE_FALSE(in.eof());
+        reader.readSoftSymbols(buf.data(), (int)chunk);
+        for (size_t i = 0; i < chunk; i++)
+            if (!(buf[i] == expectedHardSymbol(content, pos + i)) && mismatches++ == 0)
+                first = pos + i;
+        pos += chunk;
+    }
+    INFO("first mismatch at symbol " << first);
+    REQUIRE(mismatches == 0);
+    CHECK(in.eof());
+}
+
+TEST_CASE("SoftSymbolReader does not set EOF while hard symbols of the last block remain", "[common][codings][soft_reader]")
+{
+    std::string content = makeHardBytes(1024);
+    std::istringstream in(content);
+    std::shared_ptr<dsp::RingBuffer<uint8_t>> fifo;
+    satdump::pipeline::ModuleDataType type = satdump::pipeline::DATA_FILE;
+    nlohmann::json params = {{"hard_symbols", true}};
+
+    satdump::SoftSymbolReader reader(in, fifo, type, params);
+
+    // The block is read from the file whole, but only part of it is handed out
+    std::vector<int8_t> buf(1000);
+    reader.readSoftSymbols(buf.data(), 1000);
+    CHECK_FALSE(in.eof());
+
+    // The rest of it
+    std::vector<int8_t> rest(1024 * 8 - 1000);
+    reader.readSoftSymbols(rest.data(), (int)rest.size());
+    CHECK(in.eof());
+    for (size_t i = 0; i < rest.size(); i++)
+        REQUIRE(rest[i] == expectedHardSymbol(content, 1000 + i));
+}
+
+TEST_CASE("SoftSymbolReader does not touch the file stream in stream mode", "[common][codings][soft_reader]")
+{
+    std::string content = makeSoftString(100);
+    std::istringstream in; // empty, so a look-ahead would set EOF
+    auto fifo = std::make_shared<dsp::RingBuffer<uint8_t>>(1000000);
+    satdump::pipeline::ModuleDataType type = satdump::pipeline::DATA_STREAM;
+    nlohmann::json params = nlohmann::json::object();
+
+    fifo->write((uint8_t *)content.data(), content.size());
+
+    satdump::SoftSymbolReader reader(in, fifo, type, params);
+    std::vector<int8_t> buf(100);
+    reader.readSoftSymbols(buf.data(), 100);
+    CHECK(in.good());
 }
