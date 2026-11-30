@@ -67,13 +67,11 @@ TEST_CASE("bayer dc1394_bayer_decoding_8bit reconstructs a uniform colour", "[im
                 REQUIRE(std::abs(rgb[(y * sx + x) * 3 + c] - colour[c]) <= tol);
 }
 
-// DC1394_BAYER_METHOD_AHD is not exercised at 16 bits: bayer.cpp:2610 checks
-// `(int)y < height` on an unsigned y that wraps to UINT_MAX at the top/left
-// border, so dc1394_bayer_AHD_uint16 reads far out of bounds and crashes.
 TEST_CASE("bayer dc1394_bayer_decoding_16bit reconstructs a uniform colour", "[image][bayer]")
 {
     auto tile = GENERATE(DC1394_COLOR_FILTER_RGGB, DC1394_COLOR_FILTER_GBRG, DC1394_COLOR_FILTER_GRBG, DC1394_COLOR_FILTER_BGGR);
-    auto method = GENERATE(DC1394_BAYER_METHOD_NEAREST, DC1394_BAYER_METHOD_SIMPLE, DC1394_BAYER_METHOD_BILINEAR, DC1394_BAYER_METHOD_HQLINEAR, DC1394_BAYER_METHOD_EDGESENSE, DC1394_BAYER_METHOD_VNG);
+    auto method = GENERATE(DC1394_BAYER_METHOD_NEAREST, DC1394_BAYER_METHOD_SIMPLE, DC1394_BAYER_METHOD_BILINEAR, DC1394_BAYER_METHOD_HQLINEAR, DC1394_BAYER_METHOD_EDGESENSE, DC1394_BAYER_METHOD_VNG,
+                           DC1394_BAYER_METHOD_AHD);
     INFO("tile " << tileName(tile) << " method " << (int)method);
 
     const int sx = 24, sy = 24;
@@ -82,11 +80,47 @@ TEST_CASE("bayer dc1394_bayer_decoding_16bit reconstructs a uniform colour", "[i
     std::vector<uint16_t> rgb(sx * sy * 3, 0);
     REQUIRE(dc1394_bayer_decoding_16bit(mosaic.data(), rgb.data(), sx, sy, tile, method, 12) == DC1394_SUCCESS);
 
-    int tol = 1;
+    // (AHD works in CIELab, allow a little rounding)
+    int tol = method == DC1394_BAYER_METHOD_AHD ? 3 : 1;
     for (int y = 4; y < sy - 4; y++)
         for (int x = 4; x < sx - 4; x++)
             for (int c = 0; c < 3; c++)
                 REQUIRE(std::abs(rgb[(y * sx + x) * 3 + c] - colour[c]) <= tol);
+}
+
+// AHD fills its 3-pixel border by averaging the in-bounds neighbours of each
+// pixel. On a uniform scene that average is exact, so the border must match the
+// interior. At 16 bits the neighbour test used to accept the wrapped unsigned
+// index of row/column -1 and read far out of bounds (#144).
+TEST_CASE("bayer AHD interpolates the image border from in-bounds neighbours only", "[image][bayer]")
+{
+    auto tile = GENERATE(DC1394_COLOR_FILTER_RGGB, DC1394_COLOR_FILTER_GBRG, DC1394_COLOR_FILTER_GRBG, DC1394_COLOR_FILTER_BGGR);
+    INFO("tile " << tileName(tile));
+    const int sx = 12, sy = 10;
+
+    const int colour8[3] = {200, 100, 50};
+    auto mosaic8 = makeMosaic<uint8_t>(tile, sx, sy, colour8);
+    std::vector<uint8_t> rgb8(sx * sy * 3, 0);
+    REQUIRE(dc1394_bayer_decoding_8bit(mosaic8.data(), rgb8.data(), sx, sy, tile, DC1394_BAYER_METHOD_AHD) == DC1394_SUCCESS);
+
+    const int colour16[3] = {3000, 1500, 700};
+    auto mosaic16 = makeMosaic<uint16_t>(tile, sx, sy, colour16);
+    std::vector<uint16_t> rgb16(sx * sy * 3, 0);
+    REQUIRE(dc1394_bayer_decoding_16bit(mosaic16.data(), rgb16.data(), sx, sy, tile, DC1394_BAYER_METHOD_AHD, 12) == DC1394_SUCCESS);
+
+    // Corners and edges first, these are the pixels whose neighbourhood leaves the image
+    for (int y = 0; y < sy; y++)
+        for (int x = 0; x < sx; x++)
+        {
+            if (y >= 3 && y < sy - 3 && x >= 3 && x < sx - 3)
+                continue;
+            INFO("x " << x << " y " << y);
+            for (int c = 0; c < 3; c++)
+            {
+                REQUIRE(rgb8[(y * sx + x) * 3 + c] == colour8[c]);
+                REQUIRE(rgb16[(y * sx + x) * 3 + c] == colour16[c]);
+            }
+        }
 }
 
 TEST_CASE("bayer downsample produces a half resolution image", "[image][bayer]")

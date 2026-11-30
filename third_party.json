@@ -1427,7 +1427,7 @@
       "license": "LGPL-2.1-or-later",
       "local_changes": {
         "status": "adapted",
-        "details": "Ported to C++ for SatDump images. Merge upstream fixes by hand."
+        "details": "Ported to C++ for SatDump images. Merge upstream fixes by hand. bayer.cpp: the border loop of dc1394_bayer_AHD_uint16 compares the neighbour coordinates as unsigned, as the 8-bit version does, so it no longer reads out of bounds at row or column 0 (#144)."
       },
       "consumption": "vendored",
       "upstream_state": "unknown",
