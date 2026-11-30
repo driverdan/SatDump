@@ -174,24 +174,26 @@ namespace noaa_apt
             time_t lastTime = 0;
             while (input_data_type == satdump::pipeline::DATA_FILE ? !data_in.eof() : input_active.load())
             {
+                int nsamples = buffer_size;
                 if (input_data_type == satdump::pipeline::DATA_FILE)
                 {
                     data_in.read((char *)s16_buf, buffer_size * sizeof(int16_t));
-                    data_in.peek(); // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
+                    nsamples = data_in.gcount() / sizeof(int16_t); // The last read of the file can come up short
+                    data_in.peek();                                // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
                 }
                 else
                     input_fifo->read((uint8_t *)s16_buf, buffer_size * sizeof(int16_t));
 
                 if (is_stereo)
                 {
-                    for (int i = 0; i < buffer_size / 2; i++)
+                    for (int i = 0; i < nsamples / 2; i++)
                         input_stream->writeBuf[i] = s16_buf[i * 2] / 32767.0f;
-                    input_stream->swap(buffer_size / 2);
+                    input_stream->swap(nsamples / 2);
                 }
                 else
                 {
-                    volk_16i_s32f_convert_32f_u((float *)input_stream->writeBuf, (const int16_t *)s16_buf, 32767, buffer_size);
-                    input_stream->swap(buffer_size);
+                    volk_16i_s32f_convert_32f_u((float *)input_stream->writeBuf, (const int16_t *)s16_buf, 32767, nsamples);
+                    input_stream->swap(nsamples);
                 }
 
                 if (input_data_type == satdump::pipeline::DATA_FILE)
@@ -203,6 +205,11 @@ namespace noaa_apt
                 }
             }
             delete[] s16_buf;
+
+            // No more data: the blocks pass this on once they have processed what they still
+            // hold, so the loop below reads everything up to the end of the file
+            if (input_data_type == satdump::pipeline::DATA_FILE)
+                input_stream->setEOS();
         };
 
         // Init blocks
@@ -228,9 +235,16 @@ namespace noaa_apt
         int image_i = 0;
         int last_line_cnt = 0;
         std::vector<uint16_t> imagebuf;
-        while (input_data_type == satdump::pipeline::DATA_FILE ? !data_in.eof() : input_active.load())
+        // From a file, data_in belongs to the feeder thread: stop once the end of the file has
+        // gone through all the blocks rather than as soon as the feeder has read it
+        while (input_data_type == satdump::pipeline::DATA_FILE ? !ctm->output_stream->isEOS() : input_active.load())
         {
             int nsamp = ctm->output_stream->read();
+            if (nsamp <= 0)
+            {
+                ctm->output_stream->flush();
+                continue;
+            }
 
             for (int i = 0; i < nsamp; i++)
             {
