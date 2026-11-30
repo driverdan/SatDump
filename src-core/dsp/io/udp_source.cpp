@@ -35,7 +35,9 @@ namespace satdump
 
                 try
                 {
-                    oblk.size = udp_rx->recv((uint8_t *)oblk.template getSamples<T>(), max_pkt_size);
+                    int r = udp_rx->recv((uint8_t *)oblk.template getSamples<T>(), max_pkt_size);
+                    // recv() returns -1 when interrupted on Windows. size counts samples, recv() bytes
+                    oblk.size = r > 0 ? r / sizeof(T) : 0;
                 }
                 catch (std::exception &e)
                 {
