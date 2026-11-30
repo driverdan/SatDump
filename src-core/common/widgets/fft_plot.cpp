@@ -238,8 +238,11 @@ namespace satdump
                 const float v1 = finals; // values[v1_idx];
                 const ImVec2 tp1 = ImVec2(t1, 1.0f - ImSaturate((v1 - scale_min) * inv_scale));
 
-                ImVec2 pos0 = ImLerp({0, 0}, {(float)(size_x - 1), (float)(size_y - 1)}, tp0);
-                ImVec2 pos1 = ImLerp({0, 0}, {(float)(size_x - 1), (float)(size_y - 1)}, tp1);
+                ImVec2 pos0 = ImLerp({0, 0}, {(float)size_x, (float)size_y}, tp0);
+                ImVec2 pos1 = ImLerp({0, 0}, {(float)size_x, (float)size_y}, tp1);
+                // Values at or below scale_min map to y == size_y, there is no row there: show them on the last one
+                pos0.y = std::min(pos0.y, (float)(size_y - 1));
+                pos1.y = std::min(pos1.y, (float)(size_y - 1));
 
                 img.draw_line(pos0.x, pos0.y, pos1.x, pos1.y, color_cyan);
 
