@@ -117,7 +117,7 @@ namespace satdump
             void draw_image_alpha(Image image, int x = 0, int y = 0);
 
             /**
-             * @brief Set a pixel's color
+             * @brief Set a pixel's color. Pixels outside the image are ignored
              * @param x position
              * @param y position
              * @param color of the pixel
