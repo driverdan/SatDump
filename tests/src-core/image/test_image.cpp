@@ -331,10 +331,7 @@ TEST_CASE("image::Image to_rgba from 8-bit gray+alpha keeps alpha", "[image][ima
     }
 }
 
-// Bug: image.cpp:174: the alpha plane source offset is w*h bytes instead of
-// w*h*type_size bytes, so 16-bit gray+alpha images get half gray / half alpha
-// data in the new alpha channel.
-TEST_CASE("image::Image to_rgba from 16-bit gray+alpha keeps alpha", "[image][image_class][conversion][!shouldfail]")
+TEST_CASE("image::Image to_rgba from 16-bit gray+alpha keeps alpha", "[image][image_class][conversion]")
 {
     Image img = image_test::makePattern(16, 4, 2, 2);
     Image orig = img;
