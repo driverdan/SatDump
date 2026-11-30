@@ -434,6 +434,23 @@ namespace ndsp_test
         }
     };
 
+    // Runs f on a detached thread and returns a flag set once f returned.
+    // Nothing ever waits on the thread, so a stuck f cannot hang the test
+    // binary : wait on the flag with waitUntil(), and leak what f uses if it
+    // never returns.
+    inline std::shared_ptr<std::atomic<bool>> runDetached(std::function<void()> f)
+    {
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        std::thread(
+            [f, done]()
+            {
+                f();
+                *done = true;
+            })
+            .detach();
+        return done;
+    }
+
     // Calls blk->stop() (which joins the work thread), bounded by a timeout.
     // On timeout the block is leaked so its destructor never runs.
     inline bool stopBlock(std::shared_ptr<Block> blk, bool stop_now = false, std::chrono::milliseconds timeout = kTimeout)

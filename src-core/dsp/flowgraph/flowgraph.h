@@ -331,6 +331,17 @@ namespace satdump
             private:
                 bool is_running = false;
 
+                /**
+                 * @brief Orders run() starting the blocks against stop().
+                 * run() holds it while starting them, so stop() never
+                 * stops a block that is still being started.
+                 */
+                std::mutex run_start_mtx;
+                /// Set by run() once all blocks are started. Guarded by run_start_mtx
+                bool blocks_started = false;
+                /// Set by stop() before the blocks are started, so run() does not start them. Guarded by run_start_mtx
+                bool stop_requested = false;
+
             public:
                 /**
                  * @brief Start the flowgraph (or rather, attempt to).
@@ -340,7 +351,10 @@ namespace satdump
                 void run();
 
                 /**
-                 * @brief Stops the flowgraph, if started
+                 * @brief Stops the flowgraph, if started. If run() is
+                 * still starting the blocks, waits until they are
+                 * started first. If it has not started them yet, they
+                 * will not be started at all.
                  */
                 void stop();
 

@@ -15,6 +15,13 @@ namespace satdump
         {
             void Flowgraph::run()
             {
+                {
+                    // Before is_running is set, so a stop() of this run is never cleared
+                    std::lock_guard<std::mutex> lock(run_start_mtx);
+                    stop_requested = false;
+                    blocks_started = false;
+                }
+
                 is_running = true;
 
                 try
@@ -179,36 +186,59 @@ namespace satdump
                         }
                     }
 
-                    // Start them all
-                    for (auto &n : nodes)
-                        if (!n->disabled)
-                            n->internal->blk->start();
-                    for (auto &b : additional_blocks)
-                        b->start();
-                    for (auto &n : nodes)
-                        if (!n->disabled)
-                            n->internal->upd_state();
+                    // Start them all, unless stop() was already called.
+                    // stop() waits for this, so it can't miss a block
+                    bool stopped_before_start;
+                    {
+                        std::lock_guard<std::mutex> lock(run_start_mtx);
+                        stopped_before_start = stop_requested;
+                        if (!stopped_before_start)
+                        {
+                            for (auto &n : nodes)
+                                if (!n->disabled)
+                                    n->internal->blk->start();
+                            for (auto &b : additional_blocks)
+                                b->start();
+                            blocks_started = true;
+                        }
+                    }
 
-                    // And then wait for them to exit
-                    for (auto &n : nodes)
-                        if (!n->disabled && !n->internal->blk->is_async())
-                            n->internal->blk->stop();
-                    for (auto &b : additional_blocks)
-                        b->stop();
+                    if (stopped_before_start)
+                    {
+                        logger->trace("Flowgraph stopped before its blocks were started");
+                    }
+                    else
+                    {
+                        for (auto &n : nodes)
+                            if (!n->disabled)
+                                n->internal->upd_state();
 
-                    // Restop them all, including async ones
-                    for (auto &n : nodes)
-                        if (!n->disabled)
-                            n->internal->blk->stop();
+                        // And then wait for them to exit
+                        for (auto &n : nodes)
+                            if (!n->disabled && !n->internal->blk->is_async())
+                                n->internal->blk->stop();
+                        for (auto &b : additional_blocks)
+                            b->stop();
 
-                    // Re-update UI
-                    for (auto &n : nodes)
-                        if (!n->disabled)
-                            n->internal->upd_state();
+                        // Restop them all, including async ones
+                        for (auto &n : nodes)
+                            if (!n->disabled)
+                                n->internal->blk->stop();
+
+                        // Re-update UI
+                        for (auto &n : nodes)
+                            if (!n->disabled)
+                                n->internal->upd_state();
+                    }
                 }
                 catch (std::exception &e)
                 {
                     logger->error("Error running flowgraph : %s", e.what());
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock(run_start_mtx);
+                    blocks_started = false;
                 }
 
                 is_running = false;
@@ -216,6 +246,18 @@ namespace satdump
 
             void Flowgraph::stop()
             {
+                // Waits for run() to finish starting the blocks. Held while
+                // the blocks are stopped and joined below : lock order is
+                // run_start_mtx, then each block's blk_th_mtx (as in run()).
+                // Block::stop() must never take run_start_mtx
+                std::lock_guard<std::mutex> lock(run_start_mtx);
+                if (!blocks_started)
+                {
+                    // Not started yet (or already done) : tell run() not to start them
+                    stop_requested = true;
+                    return;
+                }
+
                 try
                 {
                     std::vector<std::thread> all_th;
