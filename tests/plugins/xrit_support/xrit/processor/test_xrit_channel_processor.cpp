@@ -76,6 +76,7 @@ TEST_CASE("XRITChannelProcessor writes a channel to disk before making the compo
     test_helpers::TempDir out("xrit_composites_out");
     satdump::satdump_cfg.main_cfg["satdump_general"]["auto_process_products"]["value"] = true;
     satdump::satdump_cfg.main_cfg["satdump_general"]["image_format"]["value"] = "png";
+    satdump::satdump_cfg.main_cfg["satdump_general"]["product_format"]["value"] = "png";
     satdump::satdump_cfg.main_cfg["satdump_directories"]["default_image_output_directory"]["value"] = out.str();
     satdump::satdump_cfg.main_cfg["satdump_directories"]["image_filename_template"]["value"] = "$c";
 
@@ -88,6 +89,7 @@ TEST_CASE("XRITChannelProcessor writes a channel to disk before making the compo
     REQUIRE_NOTHROW(processor.push(info, segment));
     INFO(log.dump());
     CHECK_FALSE(log.contains("does not exist", slog::LOG_ERROR));
+    CHECK_FALSE(log.contains("Image format not specified", slog::LOG_ERROR));
 
     // The channel and the composite, both in the product directory
     std::vector<std::filesystem::path> channel, composite;
@@ -107,5 +109,9 @@ TEST_CASE("XRITChannelProcessor writes a channel to disk before making the compo
     satdump::image::load_img(img, composite[0].string());
     REQUIRE(img.width() == 16);
     REQUIRE(img.height() == 4);
-    CHECK(img.get(0) != 0); // Made from the channel's data, every pixel of which is 7
+    REQUIRE(img.channels() == 1);
+    // "ch1" of an 8 bit channel is made at 8 bits, so it is the channel itself: every pixel is 7
+    REQUIRE(img.depth() == 8);
+    for (size_t i = 0; i < img.size(); i++)
+        CHECK(img.get(i) == 7);
 }
