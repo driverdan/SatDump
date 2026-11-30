@@ -130,6 +130,44 @@ TEST_CASE("image::save_tiff scales depths other than 8 and 16", "[image][io][tif
     CHECK(image_test::samePixels(out, ref));
 }
 
+// Image does not keep samples within its depth: those above it are written as the maximum
+TEST_CASE("image::save_tiff clamps samples above the image depth", "[image][io][tiff]")
+{
+    image_test::TempDir dir;
+    std::string path = dir.file("clamp.tif");
+
+    SECTION("scaled up")
+    {
+        // 10-bit: 1500 is out of range, 1023 is the maximum, 0 the minimum
+        Image in(10, 3, 1, 1);
+        in.set(0, 1500);
+        in.set(1, 1023);
+        in.set(2, 0);
+        img::save_tiff(in, path);
+        Image out;
+        img::load_tiff(out, path);
+        REQUIRE(out.width() == 3);
+        CHECK(out.get(0, 0) == 65535);
+        CHECK(out.get(0, 1) == 65535);
+        CHECK(out.get(0, 2) == 0);
+    }
+
+    SECTION("below 8 bits")
+    {
+        // 4-bit: 200 is out of range, 5 is a third of the range
+        Image in(4, 2, 1, 1);
+        in.set(0, 200);
+        in.set(1, 5);
+        img::save_tiff(in, path);
+        Image out;
+        img::load_tiff(out, path);
+        REQUIRE(out.depth() == 8);
+        REQUIRE(out.width() == 2);
+        CHECK(out.get(0, 0) == 255);
+        CHECK(out.get(0, 1) == 85);
+    }
+}
+
 TEST_CASE("image::save_tiff refuses channel counts it cannot store", "[image][io][tiff]")
 {
     image_test::TempDir dir;

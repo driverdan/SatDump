@@ -42,7 +42,7 @@ TEST_CASE("image::save_qoi stores 16-bit images as 8-bit", "[image][io][qoi]")
 // Issue #158: the buffer of a gray+alpha image was left uninitialised
 TEST_CASE("image::save_qoi stores gray+alpha images as RGBA", "[image][io][qoi]")
 {
-    auto depth = GENERATE(8, 16);
+    auto depth = GENERATE(1, 4, 7, 8, 10, 12, 16);
     INFO("depth " << depth);
     image_test::TempDir dir;
     std::string path = dir.file("ga.qoi");
@@ -82,6 +82,44 @@ TEST_CASE("image::save_qoi scales depths other than 8 and 16", "[image][io][qoi]
     Image ref = image_test::scaledTo(in, 8);
     REQUIRE(image_test::sameShape(out, ref));
     CHECK(image_test::samePixels(out, ref));
+}
+
+// Image does not keep samples within its depth: those above it are written as the maximum
+TEST_CASE("image::save_qoi clamps samples above the image depth", "[image][io][qoi]")
+{
+    image_test::TempDir dir;
+    std::string path = dir.file("clamp.qoi");
+
+    SECTION("scaled down")
+    {
+        // 10-bit, stored as 8: 1500 is out of range, 1023 is the maximum, 0 the minimum
+        Image in(10, 3, 1, 1);
+        in.set(0, 1500);
+        in.set(1, 1023);
+        in.set(2, 0);
+        img::save_qoi(in, path);
+        Image out;
+        img::load_qoi(out, path);
+        REQUIRE(out.width() == 3);
+        CHECK(out.get(0, 0) == 255);
+        CHECK(out.get(0, 1) == 255);
+        CHECK(out.get(0, 2) == 0);
+    }
+
+    SECTION("below 8 bits")
+    {
+        // 4-bit: 200 is out of range, 5 is a third of the range
+        Image in(4, 2, 1, 1);
+        in.set(0, 200);
+        in.set(1, 5);
+        img::save_qoi(in, path);
+        Image out;
+        img::load_qoi(out, path);
+        REQUIRE(out.depth() == 8);
+        REQUIRE(out.width() == 2);
+        CHECK(out.get(0, 0) == 255);
+        CHECK(out.get(0, 1) == 85);
+    }
 }
 
 TEST_CASE("image::save_qoi refuses channel counts it cannot store", "[image][io][qoi]")

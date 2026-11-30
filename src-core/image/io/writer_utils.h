@@ -3,7 +3,7 @@
 /**
  * @file writer_utils.h
  * @brief Helpers shared by the image writers, for formats that only store some
- * sample depths and channel layouts
+ * sample depths and channel layouts. Internal, not installed with the public headers.
  */
 
 #include "core/exception.h"
@@ -23,6 +23,7 @@ namespace satdump
 
         /**
          * @brief Scale a sample from one depth to another, the full range of one onto the full range of the other.
+         * Image does not keep samples within its depth, so v is clamped to it first.
          * @param v sample value, at depth from
          * @param from depth of v
          * @param to depth to scale to
@@ -30,6 +31,11 @@ namespace satdump
          */
         inline int writer_scale_sample(int v, int from, int to)
         {
+            int maxv = (1 << from) - 1;
+            if (v > maxv)
+                v = maxv;
+            else if (v < 0)
+                v = 0;
             if (from == to)
                 return v;
             if (from > to)
