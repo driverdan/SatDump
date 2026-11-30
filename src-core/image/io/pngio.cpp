@@ -154,6 +154,13 @@ namespace satdump
                     d_channels = 1;
             }
 
+            if (d_channels == 0) // Unknown colour type, nothing to read the rows into
+            {
+                png_destroy_read_struct(&png, &info, NULL);
+                fclose(fp);
+                return;
+            }
+
             img.init(bit_depth, d_width, d_height, d_channels);
 
             // Read row per row, with lower memory usage that reading the whole image!
@@ -246,6 +253,8 @@ namespace satdump
             int d_channels = 0;
             if (color_type == PNG_COLOR_TYPE_GRAY)
                 d_channels = 1;
+            else if (color_type == PNG_COLOR_TYPE_GRAY_ALPHA)
+                d_channels = 2;
             else if (color_type == PNG_COLOR_TYPE_RGB)
                 d_channels = 3;
             else if (color_type == PNG_COLOR_TYPE_RGBA)
@@ -259,6 +268,12 @@ namespace satdump
                 }
                 else
                     d_channels = 1;
+            }
+
+            if (d_channels == 0) // Unknown colour type, nothing to read the rows into
+            {
+                png_destroy_read_struct(&png, &info, NULL);
+                return;
             }
 
             img.init(bit_depth, d_width, d_height, d_channels);
