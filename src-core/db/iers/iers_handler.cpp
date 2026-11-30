@@ -179,13 +179,14 @@ namespace satdump
         IERSInfo r;
         sqlite3_stmt *res;
 
-        if (sqlite3_prepare_v2(h->db, ("select a_pole_x,a_pole_y,ut1_utc from iers order by abs(" + std::to_string(time) + ") asc limit 1").c_str(), -1, &res, 0))
+        if (sqlite3_prepare_v2(h->db, ("select a_pole_x,a_pole_y,ut1_utc,time from iers order by abs(time - " + std::to_string(time) + ") asc limit 1").c_str(), -1, &res, 0))
             logger->error("Couldn't fetch IERS data from DB! %s", sqlite3_errmsg(h->db));
         else if (sqlite3_step(res) == SQLITE_ROW)
         {
             r.polar_dx = sqlite3_column_double(res, 0) * 1000; // todorework to marcsec
             r.polar_dy = sqlite3_column_double(res, 1) * 1000; // todorework to marcsec
             r.ut1_utc = sqlite3_column_double(res, 2);
+            r.time = sqlite3_column_int64(res, 3);
         }
 
         sqlite3_finalize(res);
