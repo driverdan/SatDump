@@ -118,6 +118,9 @@ namespace satdump
         /**
          * @brief Remove a scheduled task. Does nothing if no task by the given name is registered.
          *
+         * If the task is running, this does not wait for it to return, so state its handler uses
+         * must not be freed just because this returned. stop() does wait for the running task.
+         *
          * @param task_name the name of the scheduled task. Arbitrary, but must match the name used
          *        to add the task
          */
