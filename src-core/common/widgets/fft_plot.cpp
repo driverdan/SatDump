@@ -4,6 +4,7 @@
 #include "core/style.h"
 #include "image/text.h"
 #include "imgui/imgui_internal.h"
+#include <algorithm>
 #include <string>
 
 namespace satdump
@@ -155,8 +156,10 @@ namespace satdump
             float value = scale_min;
             for (float i = size_y; i >= 0; i -= step)
             {
-                ImVec2 pos0 = {0, i};
-                ImVec2 pos1 = {(float)(size_x - 1), i};
+                // The bottom line (i == size_y) goes on the last row, there is no row at size_y
+                float y = std::min(i, (float)(size_y - 1));
+                ImVec2 pos0 = {0, y};
+                ImVec2 pos1 = {(float)(size_x - 1), y};
                 img.draw_line(pos0.x, pos0.y, pos1.x, pos1.y, color_scale);
                 value += vscale;
                 text_drawer.draw_text(img, pos0.x, pos0.y + 2, color_scale, 10, std::string(std::to_string(int(value)) + " dB").c_str());
@@ -235,8 +238,8 @@ namespace satdump
                 const float v1 = finals; // values[v1_idx];
                 const ImVec2 tp1 = ImVec2(t1, 1.0f - ImSaturate((v1 - scale_min) * inv_scale));
 
-                ImVec2 pos0 = ImLerp({0, 0}, {(float)size_x, (float)size_y}, tp0);
-                ImVec2 pos1 = ImLerp({0, 0}, {(float)size_x, (float)size_y}, tp1);
+                ImVec2 pos0 = ImLerp({0, 0}, {(float)(size_x - 1), (float)(size_y - 1)}, tp0);
+                ImVec2 pos1 = ImLerp({0, 0}, {(float)(size_x - 1), (float)(size_y - 1)}, tp1);
 
                 img.draw_line(pos0.x, pos0.y, pos1.x, pos1.y, color_cyan);
 
