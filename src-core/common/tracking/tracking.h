@@ -11,6 +11,8 @@ namespace satdump
     {
     private:
         predict_orbital_elements_t *satellite_object = nullptr;
+        // Zeroed so fields the ephemeris path never computes are defined. Ephemeris trackers do not
+        // compute eclipse: eclipsed stays false and the observation's visible flag ignores eclipse.
         predict_position satellite_orbit = {};
 
         LinearInterpolator *interp_x = nullptr;
@@ -38,7 +40,7 @@ namespace satdump
 
             if (satellite_object != nullptr)
                 predict_orbit(satellite_object, &satellite_orbit2, predict_to_julian_double(utc_time));
-            else // Ephemeris-based tracker, there is no orbit to propagate
+            else // Ephemeris-based tracker, there is no orbit to propagate (and no eclipse, see satellite_orbit)
                 satellite_orbit2 = get_sat_position_at_raw(utc_time);
             predict_observe_orbit(observer_station, &satellite_orbit2, &observation_pos);
 

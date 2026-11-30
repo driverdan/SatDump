@@ -155,7 +155,7 @@ TEST_CASE("SatelliteTracker from ephemeris observes like the orbit it samples", 
 {
     // An ephemeris tracker has no orbit object, so get_observed_position must use the
     // interpolated state vectors. Sample the ISS orbit every second, which linear interpolation
-    // follows to well under a metre, and compare the observations of both trackers.
+    // follows to within a few metres, and compare the observations of both trackers.
     satdump::SatelliteTracker tle_tracker(ISS_TLE);
     nlohmann::json ephem = nlohmann::json::array();
     for (int i = 0; i <= 400; i++)
