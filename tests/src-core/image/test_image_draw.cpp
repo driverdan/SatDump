@@ -117,8 +117,9 @@ TEST_CASE("image::Image draw_line ignores lines with out of range endpoints", "[
 }
 
 // x == width and y == height are past the last column and row. The end point of a
-// line is excluded, so it may sit there, but draw_pixel does not check bounds and the
-// pixels there used to be written past the end of a row, or of the image (#154)
+// line is excluded, so it may sit there. The pixels there used to be passed on to
+// draw_pixel, which did not check bounds then (#570), and were written past the end
+// of a row, or of the image (#154)
 TEST_CASE("image::Image draw_line skips the pixels at x == width or y == height", "[image][image_draw]")
 {
     SECTION("vertical line at x == width")

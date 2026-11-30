@@ -67,6 +67,25 @@ TEST_CASE("image::TextDrawer draws text inside the expected area", "[image][text
     CHECK(b.y1 < 10 + 30);
 }
 
+TEST_CASE("image::TextDrawer clips text past the left edge", "[image][text]")
+{
+    // Glyph pixels at a negative x used to wrap onto the end of the previous row (#570)
+    TextDrawer drawer;
+    drawer.init_font(fontPath());
+    REQUIRE(drawer.font_ready());
+
+    const int x = -12;
+    Image im(8, 40, 40, 1);
+    int advance = drawer.draw_text(im, x, 10, {1.0}, 24, "W");
+    REQUIRE(advance > -x);
+
+    // The visible part is still drawn, and nothing lands right of the glyph
+    Bounds b = litBounds(im, 0);
+    CHECK(b.count > 0);
+    CHECK(b.x0 == 0);
+    CHECK(b.x1 <= x + advance + 4);
+}
+
 TEST_CASE("image::TextDrawer advance grows with text length and size", "[image][text]")
 {
     TextDrawer drawer;
