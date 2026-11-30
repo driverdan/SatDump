@@ -391,8 +391,10 @@ int main_live(int argc, char *argv[])
                         nlohmann::json live_pipeline_stats = live_pipeline->getModulesStats();
                         if (timeout > 0)
                             live_pipeline_stats["timeout_left"] = timeout_left.load();
-                        std::lock_guard<std::mutex> lock(fft_values_mtx);
-                        live_pipeline_stats["fft_values"] = fft_values;
+                        {
+                            std::lock_guard<std::mutex> lock(fft_values_mtx);
+                            live_pipeline_stats["fft_values"] = fft_values;
+                        }
                         return live_pipeline_stats.dump(4);
                     };
 

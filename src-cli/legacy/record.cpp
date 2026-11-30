@@ -225,8 +225,10 @@ int main_record(int argc, char *argv[])
             nlohmann::json stats;
             stats["written"] = file_sink->get_written();
             stats["written_raw"] = file_sink->get_written_raw();
-            std::lock_guard<std::mutex> lock(fft_values_mtx);
-            stats["fft_values"] = fft_values;
+            {
+                std::lock_guard<std::mutex> lock(fft_values_mtx);
+                stats["fft_values"] = fft_values;
+            }
             return stats.dump(4);
         };
 
