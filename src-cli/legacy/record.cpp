@@ -8,6 +8,8 @@
 #include "live.h"
 #include "logger.h"
 #include "webserver.h"
+#include <algorithm>
+#include <mutex>
 #include <optional>
 #include <signal.h>
 
@@ -165,6 +167,9 @@ int main_record(int argc, char *argv[])
 
     std::unique_ptr<dsp::SmartResamplerBlock<complex_t>> decim;
     std::unique_ptr<dsp::SplitterBlock> splitter;
+    // The FFT block writes its output on its own thread, so /api reads this copy
+    std::mutex fft_values_mtx;
+    std::vector<float> fft_values;
     std::unique_ptr<dsp::FFTPanBlock> fft;
     bool webserver_already_set = false;
 
@@ -200,6 +205,12 @@ int main_record(int argc, char *argv[])
         fft->set_fft_settings(fft_size, samplerate / decimation, fft_rate);
         if (fft_avgn)
             fft->avg_num = *fft_avgn;
+        fft_values.resize(fft_size, 0);
+        fft->on_fft = [&fft_values_mtx, &fft_values](float *v)
+        {
+            std::lock_guard<std::mutex> lock(fft_values_mtx);
+            std::copy(v, v + fft_values.size(), fft_values.begin());
+        };
         splitter->start();
         fft->start();
     }
@@ -209,13 +220,13 @@ int main_record(int argc, char *argv[])
 
     if (parameters.contains("fft_enable"))
     {
-        webserver::handle_callback = [&file_sink, &fft, fft_size]()
+        webserver::handle_callback = [&file_sink, &fft_values_mtx, &fft_values]()
         {
             nlohmann::json stats;
             stats["written"] = file_sink->get_written();
             stats["written_raw"] = file_sink->get_written_raw();
-            for (int i = 0; i < fft_size; i++)
-                stats["fft_values"][i] = fft->output_stream->writeBuf[i];
+            std::lock_guard<std::mutex> lock(fft_values_mtx);
+            stats["fft_values"] = fft_values;
             return stats.dump(4);
         };
 

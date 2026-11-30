@@ -8,8 +8,11 @@
 #include "logger.h"
 #include "pipeline/live_pipeline.h"
 #include "webserver.h"
+#include <algorithm>
+#include <atomic>
 #include <exception>
 #include <filesystem>
+#include <mutex>
 #include <signal.h>
 
 // Catch CTRL+C to exit live properly!
@@ -344,10 +347,14 @@ int main_live(int argc, char *argv[])
             bool server_mode = parameters.contains("server_address") || parameters.contains("server_port");
 
             std::unique_ptr<dsp::SplitterBlock> splitter;
+            // The FFT block writes its output on its own thread, so /api reads this copy
+            std::mutex fft_values_mtx;
+            std::vector<float> fft_values;
             std::unique_ptr<dsp::FFTPanBlock> fft;
             bool webserver_already_set = false;
 
-            nlohmann::json live_pipeline_stats;
+            // Written by the wait loop below, read by /api on the webserver thread
+            std::atomic<uint64_t> timeout_left = timeout;
 
             // Attempt to start the source and pipeline
             try
@@ -370,14 +377,22 @@ int main_live(int argc, char *argv[])
                     fft->set_fft_settings(fft_size, samplerate, fft_rate);
                     if (parameters.contains("fft_avgn"))
                         fft->avg_num = parameters["fft_avgn"].get<float>();
+                    fft_values.resize(fft_size, 0);
+                    fft->on_fft = [&fft_values_mtx, &fft_values](float *v)
+                    {
+                        std::lock_guard<std::mutex> lock(fft_values_mtx);
+                        std::copy(v, v + fft_values.size(), fft_values.begin());
+                    };
                     splitter->start();
                     fft->start();
 
-                    webserver::handle_callback = [&live_pipeline, &fft, fft_size, &live_pipeline_stats]()
+                    webserver::handle_callback = [&live_pipeline, &fft_values_mtx, &fft_values, &timeout_left, timeout]()
                     {
-                        live_pipeline_stats = live_pipeline->getModulesStats();
-                        for (int i = 0; i < fft_size; i++)
-                            live_pipeline_stats["fft_values"][i] = fft->output_stream->writeBuf[i];
+                        nlohmann::json live_pipeline_stats = live_pipeline->getModulesStats();
+                        if (timeout > 0)
+                            live_pipeline_stats["timeout_left"] = timeout_left.load();
+                        std::lock_guard<std::mutex> lock(fft_values_mtx);
+                        live_pipeline_stats["fft_values"] = fft_values;
                         return live_pipeline_stats.dump(4);
                     };
 
@@ -419,7 +434,7 @@ int main_live(int argc, char *argv[])
                         break;
                     }
 
-                    live_pipeline_stats["timeout_left"] = timeout - elapsed_time;
+                    timeout_left = timeout - elapsed_time;
                 }
 
                 if (live_should_exit)
