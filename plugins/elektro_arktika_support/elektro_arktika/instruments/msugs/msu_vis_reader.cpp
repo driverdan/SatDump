@@ -75,8 +75,9 @@ namespace elektro_arktika
             // Offset to start reading from
             int pos = 5 * 38;
 
-            // Convert to 10 bits values
-            for (int i = 0; i < 12044; i += 4)
+            // Convert to 10 bits values. Only the 12008 values used below are unpacked, which reads
+            // up to byte 15199 of the 15210-byte frame
+            for (int i = 0; i < 12008; i += 4)
             {
                 msuLineBuffer[i] = (data[pos + 0] << 2) | (data[pos + 1] >> 6);
                 msuLineBuffer[i + 1] = ((data[pos + 1] % 64) << 4) | (data[pos + 2] >> 4);
