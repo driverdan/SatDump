@@ -119,6 +119,19 @@ namespace service_discovery
             return;
         }
 
+        // Nothing else wakes recvfrom up, so it must time out for the destructor to stop this thread.
+#if defined(_WIN32)
+        DWORD rx_timeout = 100;
+#else
+        struct timeval rx_timeout = {0, 100000};
+#endif
+        if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&rx_timeout, sizeof(rx_timeout)) < 0)
+        {
+            logger->error("Error setting UDP discovery socket option!");
+            cleanup_socket(fd);
+            return;
+        }
+
         memset(&recv_addr, 0, sizeof(recv_addr));
         recv_addr.sin_family = AF_INET;
         recv_addr.sin_port = htons(cfg.req_port);
@@ -139,6 +152,12 @@ namespace service_discovery
             int nrecv = recvfrom(fd, (char *)buffer_rx, 65536, 0, (struct sockaddr *)&response_addr, &response_addr_len);
             if (nrecv < 0)
             {
+#if defined(_WIN32)
+                if (WSAGetLastError() == WSAETIMEDOUT)
+#else
+                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+#endif
+                    continue;
                 logger->error("Error on UDP discovery recvfrom!");
                 break;
             }
