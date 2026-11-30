@@ -197,7 +197,7 @@ int main_record(int argc, char *argv[])
 
     if (parameters.contains("fft_enable"))
     {
-        splitter = std::make_unique<dsp::SplitterBlock>(source_ptr->output_stream);
+        splitter = std::make_unique<dsp::SplitterBlock>(final_stream);
         splitter->add_output("fft");
         splitter->set_enabled("fft", true);
         final_stream = splitter->output_stream;
