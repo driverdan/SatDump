@@ -70,3 +70,30 @@ TEST_CASE("loadPlugins skips non-plugin files and invalid libraries", "[core][pl
     REQUIRE(plugins.size() == 1);
     CHECK(plugins.count("dummy_preexisting") == 1);
 }
+
+#if defined(SATDUMP_TEST_PLUGIN_DEP) && defined(SATDUMP_TEST_BAD_ABI_PLUGIN)
+TEST_CASE("loadPlugins retry skips a plugin rejected for its ABI", "[core][plugin]")
+{
+    // ./plugins is searched before LIBPATH/plugins. The plugin fails to load at first,
+    // as the library it needs is not loaded yet. It is then loaded from LIBPATH/plugins
+    // (it is not a plugin, so it is skipped), and the retry loads the plugin, which
+    // loadPlugin() rejects for its ABI version.
+    TempDir cwd("plugins_retry");
+    std::filesystem::path bad_abi = SATDUMP_TEST_BAD_ABI_PLUGIN;
+    std::filesystem::path dep = SATDUMP_TEST_PLUGIN_DEP;
+    std::filesystem::create_directories(cwd.path / "plugins");
+    std::filesystem::create_directories(cwd.path / "system" / "plugins");
+    std::filesystem::copy_file(bad_abi, cwd.path / "plugins" / bad_abi.filename());
+    std::filesystem::copy_file(dep, cwd.path / "system" / "plugins" / dep.filename());
+
+    CwdGuard cg(cwd.path);
+    test_helpers::ValueGuard lg(satdump::LIBPATH, (cwd.path / "system").string() + "/");
+
+    std::map<std::string, std::shared_ptr<satdump::Plugin>> plugins;
+    plugins["dummy_preexisting"] = std::make_shared<DummyPlugin>();
+    CHECK_NOTHROW(loadPlugins(plugins));
+
+    REQUIRE(plugins.size() == 1);
+    CHECK(plugins.count("dummy_preexisting") == 1);
+}
+#endif

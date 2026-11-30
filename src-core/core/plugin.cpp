@@ -150,7 +150,11 @@ void loadPlugins(std::map<std::string, std::shared_ptr<satdump::Plugin>> &loaded
             try
             {
                 std::shared_ptr<satdump::Plugin> pl = loadPlugin(s);
-                loaded_plugins.insert({pl->getID(), pl});
+                if (pl)
+                {
+                    logger->trace("Loaded plugin : %s!", pl->getID().c_str());
+                    loaded_plugins.insert({pl->getID(), pl});
+                }
             }
             catch (std::runtime_error &e)
             {

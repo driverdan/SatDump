@@ -30,6 +30,10 @@ if(SatDump_tests_plugins_CPPS)
     list(REMOVE_ITEM SatDump_tests_CPPS ${SatDump_tests_plugins_CPPS})
 endif()
 
+# Libraries that test_plugin.cpp hands to loadPlugins(), built on their own
+file(GLOB SatDump_tests_plugin_fixtures_CPPS CONFIGURE_DEPENDS src-core/core/plugin_fixtures/*.cpp)
+list(REMOVE_ITEM SatDump_tests_CPPS ${SatDump_tests_plugin_fixtures_CPPS})
+
 # The CLI is an executable, so its sources are compiled into the tests to be
 # reachable from them. Its entry point (src-cli/main.cpp) is left out.
 file(GLOB_RECURSE SatDump_tests_cli_CPPS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src-cli/*.cpp)
@@ -89,6 +93,21 @@ satdump_add_plugin_tests(fengyun3_support fengyun3_support)
 satdump_add_plugin_tests(noaa_metop_support noaa_metop_support)
 satdump_add_plugin_tests(dvb_support dvb_support)
 satdump_add_plugin_tests(webhook_app webhook_app)
+
+# A plugin of another ABI version that only loads once the library it needs has
+# been loaded, to exercise the retry of loadPlugins(). Neither has an RPATH, so
+# the plugin cannot find its dependency on its own. ELF platforms only.
+if(UNIX AND NOT APPLE)
+    add_library(satdump_test_plugin_dep SHARED src-core/core/plugin_fixtures/plugin_dep.cpp)
+    add_library(satdump_test_bad_abi_plugin SHARED src-core/core/plugin_fixtures/bad_abi_plugin.cpp)
+    target_include_directories(satdump_test_bad_abi_plugin PRIVATE ${CMAKE_SOURCE_DIR}/src-core)
+    target_link_libraries(satdump_test_bad_abi_plugin PRIVATE satdump_test_plugin_dep)
+    set_target_properties(satdump_test_plugin_dep satdump_test_bad_abi_plugin PROPERTIES SKIP_BUILD_RPATH ON)
+    add_dependencies(satdump_tests satdump_test_plugin_dep satdump_test_bad_abi_plugin)
+    target_compile_definitions(satdump_tests PRIVATE
+        SATDUMP_TEST_PLUGIN_DEP="$<TARGET_FILE:satdump_test_plugin_dep>"
+        SATDUMP_TEST_BAD_ABI_PLUGIN="$<TARGET_FILE:satdump_test_bad_abi_plugin>")
+endif()
 
 # Lets tests load files shipped in the repository (e.g. resources/)
 target_compile_definitions(satdump_tests PRIVATE SATDUMP_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
