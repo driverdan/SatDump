@@ -11,7 +11,7 @@ namespace satdump
     {
     private:
         predict_orbital_elements_t *satellite_object = nullptr;
-        predict_position satellite_orbit;
+        predict_position satellite_orbit = {};
 
         LinearInterpolator *interp_x = nullptr;
         LinearInterpolator *interp_y = nullptr;
@@ -36,7 +36,10 @@ namespace satdump
 
             predict_observer_t *observer_station = predict_create_observer("Main", gs_lat * DEG_TO_RAD, gs_lon * DEG_TO_RAD, gs_alt);
 
-            predict_orbit(satellite_object, &satellite_orbit2, predict_to_julian_double(utc_time));
+            if (satellite_object != nullptr)
+                predict_orbit(satellite_object, &satellite_orbit2, predict_to_julian_double(utc_time));
+            else // Ephemeris-based tracker, there is no orbit to propagate
+                satellite_orbit2 = get_sat_position_at_raw(utc_time);
             predict_observe_orbit(observer_station, &satellite_orbit2, &observation_pos);
 
             predict_destroy_observer(observer_station);
