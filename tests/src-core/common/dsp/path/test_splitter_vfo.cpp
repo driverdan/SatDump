@@ -63,3 +63,43 @@ TEST_CASE("VFOSplitterBlock feeds main and shifted VFO outputs", "[common][dsp][
     CHECK(dsp::rad_to_hz(dsp_test::estimateFreq(vfo, 0, vfo.size()), fs) == Approx(-50e3).epsilon(1e-5));
     CHECK(off.empty());
 }
+
+TEST_CASE("VFOSplitterBlock keeps feeding a VFO after reset_vfo", "[common][dsp][splitter_vfo]")
+{
+    const double fs = 2e6;
+    auto input = std::make_shared<dsp::stream<complex_t>>();
+    dsp::VFOSplitterBlock sp(input);
+    sp.set_main_enabled(false);
+    sp.add_vfo("vfo", fs, -300e3);
+    sp.set_vfo_enabled("vfo", true);
+
+    auto in = dsp_test::complexTone(20000, dsp::hz_to_rad(250e3, fs));
+    sp.start();
+
+    auto old_out = sp.get_vfo_output("vfo");
+    dsp_test::Collector<complex_t> old_col(old_out);
+    bool fed1 = dsp_test::feedStream(input, in, 5000);
+    bool got1 = fed1 && old_col.waitFor(in.size());
+
+    // Reset while the splitter runs: the VFO must be fed again once re-enabled
+    sp.reset_vfo("vfo");
+    auto new_out = sp.get_vfo_output("vfo");
+    auto first = old_col.finish();
+    sp.set_vfo_enabled("vfo", true);
+    dsp_test::Collector<complex_t> new_col(new_out);
+    bool fed2 = got1 && dsp_test::feedStream(input, in, 5000);
+    bool got2 = fed2 && new_col.waitFor(in.size());
+
+    sp.stop();
+    sp.del_vfo("vfo");
+    auto second = new_col.finish();
+
+    REQUIRE(got1);
+    REQUIRE(first.size() == in.size());
+    REQUIRE(new_out != nullptr);
+    CHECK(new_out != old_out);
+    REQUIRE(fed2);
+    REQUIRE(got2);
+    REQUIRE(second.size() == in.size());
+    CHECK(dsp::rad_to_hz(dsp_test::estimateFreq(second, 0, second.size()), fs) == Approx(-50e3).epsilon(1e-5));
+}
