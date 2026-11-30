@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 #include <thread>
@@ -21,7 +22,7 @@ namespace service_discovery
     private:
         const UDPDiscoveryConfig cfg;
 
-        bool should_run = true;
+        std::atomic<bool> should_run = true;
         void discovery_thread();
         std::thread discovery_th;
 
