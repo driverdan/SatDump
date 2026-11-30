@@ -117,8 +117,9 @@ TEST_CASE("image::Image draw_line ignores lines with out of range endpoints", "[
 }
 
 // x == width and y == height are past the last column and row. The end point of a
-// line is excluded, so it may sit there, but draw_pixel does not check bounds and the
-// pixels there used to be written past the end of a row, or of the image (#154)
+// line is excluded, so it may sit there. The pixels there used to be passed on to
+// draw_pixel, which did not check bounds then (#570), and were written past the end
+// of a row, or of the image (#154)
 TEST_CASE("image::Image draw_line skips the pixels at x == width or y == height", "[image][image_draw]")
 {
     SECTION("vertical line at x == width")
@@ -203,6 +204,63 @@ TEST_CASE("image::Image draw_circle hollow follows the midpoint algorithm", "[im
     Image img(8, 11, 11, 1);
     img.draw_circle(5, 5, 2, {1.0}, false);
     PixelSet expected = {{5, 7}, {5, 3}, {7, 5}, {3, 5}, {6, 7}, {4, 7}, {6, 3}, {4, 3}, {7, 6}, {3, 6}, {7, 4}, {3, 4}};
+    CHECK(litPixels(img) == expected);
+}
+
+TEST_CASE("image::Image draw_pixel ignores pixels outside the image", "[image][image_draw]")
+{
+    // Out-of-range coordinates must not wrap onto another row or channel, or write past the buffer (#570)
+    Image img(8, 4, 3, 2);
+    img.draw_pixel(4, 0, {1.0, 1.0});
+    img.draw_pixel(0, 3, {1.0, 1.0});
+    img.draw_pixel(4, 3, {1.0, 1.0});
+    img.draw_pixel(size_t(-1), 0, {1.0, 1.0});
+    img.draw_pixel(0, size_t(-1), {1.0, 1.0});
+    img.draw_pixel(100, 100, {1.0, 1.0});
+    CHECK(litPixels(img).empty());
+    for (size_t y = 0; y < img.height(); y++)
+        for (size_t x = 0; x < img.width(); x++)
+            CHECK(img.get(1, x, y) == 0);
+
+    // The colour size is still validated for out-of-range coordinates
+    CHECK_THROWS(img.draw_pixel(100, 100, {1.0}));
+
+    // The last pixel is still drawn
+    img.draw_pixel(3, 2, {1.0, 1.0});
+    CHECK(litPixels(img) == PixelSet{{3, 2}});
+}
+
+TEST_CASE("image::Image draw_circle hollow is clipped at the image edges", "[image][image_draw]")
+{
+    // The outline of a circle crossing an edge must keep only its in-image pixels (#570).
+    // The reference is the same circle drawn whole in a larger image, then clipped.
+    const int w = 9, h = 7, r = 3, pad = r + 2;
+    auto [cx, cy] = GENERATE(table<int, int>({
+        {0, 3},          // left edge
+        {w - 1, 3},      // right edge
+        {4, 0},          // top edge
+        {4, h - 1},      // bottom edge
+        {0, 0},          // top left corner
+        {w - 1, h - 1},  // bottom right corner
+        {-2, 3},         // centre left of the image
+        {w + 1, h + 1},  // centre past the bottom right corner
+        {-r, 3},         // only the right-most outline pixel touches the image
+        {4, -r - 1},     // entirely outside
+    }));
+    CAPTURE(cx, cy);
+
+    Image big(8, w + 2 * pad, h + 2 * pad, 1);
+    big.draw_circle(cx + pad, cy + pad, r, {1.0}, false);
+    PixelSet expected;
+    for (auto &p : litPixels(big))
+    {
+        int x = p.first - pad, y = p.second - pad;
+        if (x >= 0 && x < w && y >= 0 && y < h)
+            expected.insert({x, y});
+    }
+
+    Image img(8, w, h, 1);
+    img.draw_circle(cx, cy, r, {1.0}, false);
     CHECK(litPixels(img) == expected);
 }
 

@@ -90,6 +90,11 @@ namespace satdump
             if (color.size() < (size_t)d_channels)
                 throw satdump_exception("draw_pixel color needs to have at least as many colors as the image! C " + std::to_string(color.size()) + " I " + std::to_string(d_channels));
 
+            // Pixels outside the image are skipped. Otherwise they would wrap onto another row or channel,
+            // or land outside the buffer (negative coordinates passed as size_t are huge) (#570)
+            if (x >= d_width || y >= d_height)
+                return;
+
             for (int c = 0; c < d_channels; c++)
                 setf(c, x, y, color[c]);
         }
