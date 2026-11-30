@@ -58,12 +58,11 @@ TEST_CASE("LinearInterpolator is exact for linear data, including extrapolation"
         CHECK_THAT(interp.interpolate(x), WithinAbs(f(x), 1e-9));
 }
 
-TEST_CASE("LinearInterpolator hits every node after the first exactly", "[common][tracking][interpolator]")
+TEST_CASE("LinearInterpolator hits every node exactly", "[common][tracking][interpolator]")
 {
-    // The first node is affected by the segment selection bug below
     std::vector<std::pair<double, double>> pts = {{0, 0}, {1, 1}, {2, 0}, {3, 5}, {4, -1}};
     LinearInterpolator interp(pts);
-    for (size_t i = 1; i < pts.size(); i++)
+    for (size_t i = 0; i < pts.size(); i++)
         CHECK_THAT(interp.interpolate(pts[i].first), WithinAbs(pts[i].second, 1e-12));
 }
 
@@ -73,14 +72,35 @@ TEST_CASE("LinearInterpolator interpolates inside the last segment", "[common][t
     CHECK_THAT(interp.interpolate(2.5), WithinAbs(2, 1e-12));
 }
 
-// Bug: interpolator.h:63-77: start_pos ends up at the first node >= x and the segment used is
-// [start_pos, start_pos + 1], i.e. the segment *after* x. Only the last segment (clamped by the
-// "start_pos + 1 == size" branch) is right; elsewhere the value is extrapolated from the wrong
-// pair of nodes. SatelliteTracker uses this for ephemeris-based positions.
-TEST_CASE("LinearInterpolator interpolates between the two surrounding nodes", "[common][tracking][interpolator][!shouldfail]")
+TEST_CASE("LinearInterpolator interpolates between the two surrounding nodes", "[common][tracking][interpolator]")
 {
     LinearInterpolator interp({{0, 0}, {1, 1}, {2, 0}, {3, 4}});
     CHECK_THAT(interp.interpolate(0.5), WithinAbs(0.5, 1e-12));
     CHECK_THAT(interp.interpolate(1.5), WithinAbs(0.5, 1e-12));
-    CHECK_THAT(interp.interpolate(0.0), WithinAbs(0.0, 1e-12)); // comes back as 2
+    CHECK_THAT(interp.interpolate(0.0), WithinAbs(0.0, 1e-12));
+    // Extrapolation uses the first and last segments
+    CHECK_THAT(interp.interpolate(-1.0), WithinAbs(-1.0, 1e-12));
+    CHECK_THAT(interp.interpolate(4.0), WithinAbs(8.0, 1e-12));
+}
+
+TEST_CASE("LinearInterpolator with two points uses the only segment", "[common][tracking][interpolator]")
+{
+    // With two points the old clamping always selected the segment [1, 2], past the end
+    LinearInterpolator interp({{2, 10}, {4, 20}});
+    for (double x : {0.0, 2.0, 3.0, 4.0, 5.0})
+    {
+        INFO("x " << x);
+        CHECK_THAT(interp.interpolate(x), WithinAbs(5 * x, 1e-12));
+    }
+}
+
+TEST_CASE("LinearInterpolator with fewer than two points", "[common][tracking][interpolator]")
+{
+    LinearInterpolator one({{1, 42}});
+    CHECK(one.interpolate(-5) == 42);
+    CHECK(one.interpolate(1) == 42);
+    CHECK(one.interpolate(9) == 42);
+
+    LinearInterpolator none;
+    CHECK(none.interpolate(3) == 0);
 }
