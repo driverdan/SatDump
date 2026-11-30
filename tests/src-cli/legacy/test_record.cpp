@@ -437,4 +437,40 @@ TEST_CASE("main_record serves the FFT with its stats", "[cli][legacy][record]")
     // Recording still works with the FFT taking a copy of the samples
     CHECK(std::filesystem::file_size(env.out + ".cf32") > 0);
 }
+
+// The FFT splitter used to be built on the source stream rather than on the resampler output,
+// so the recording was not decimated, and the resampler and the splitter raced for samples.
+TEST_CASE("main_record decimates the recording when the FFT is enabled", "[cli][legacy][record]")
+{
+    RecordEnv env;
+    int port = test_helpers::closedPort();
+
+    ApiPoller api(port);
+    CHECK(env.run(plus(env.flags(), {"--timeout", "2", "--decimation", "4", "--http_server", loopback(port), "--fft_enable", "--fft_size", "256", "--fft_rate", "20"})) == 0);
+
+    INFO(env.log.dump());
+    CHECK(env.log.contains("Setting up resampler...", slog::LOG_INFO));
+    REQUIRE(api.result().ok);
+    nlohmann::json stats = nlohmann::json::parse(api.result().body);
+    REQUIRE(stats.contains("fft_values"));
+    CHECK(stats["fft_values"].size() == 256);
+
+    // The input is a ramp going up by 1 per sample, so once decimated by 4 it goes up by
+    // about 4 per sample, except where the played file loops back to its start
+    auto samples = test_helpers::readBytes<complex_t>(env.out + ".cf32");
+    REQUIRE(samples.size() > 100);
+
+    size_t steps = 0, decimated_steps = 0;
+    for (size_t i = 1; i < samples.size(); i++)
+    {
+        float step = samples[i].real - samples[i - 1].real;
+        if (step <= 0)
+            continue; // Loop of the file
+        steps++;
+        if (step > 3.5 && step < 4.5)
+            decimated_steps++;
+    }
+    REQUIRE(steps > 0);
+    CHECK(decimated_steps > steps * 9 / 10);
+}
 #endif
