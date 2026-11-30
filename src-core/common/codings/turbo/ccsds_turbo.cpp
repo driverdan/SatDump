@@ -120,14 +120,14 @@ namespace codings
 
         void CCSDSTurbo::encode(uint8_t *frame, uint8_t *codeword)
         {
-            int *bits_in = (int *)malloc(d_encoded_length * sizeof(int *));
+            int *bits_in = (int *)malloc(d_encoded_length * sizeof(int));
             for (int i = 0; i < d_info_length / 8; i++)
                 for (int j = 0; j < 8; j++)
                     bits_in[i * 8 + j] = (frame[i] & (0x80 >> j)) ? 1 : 0;
 
             int *encoded = turbo_encode(bits_in, d_turbo);
 
-            uint8_t *encoded_u8 = (uint8_t *)malloc(d_encoded_length * sizeof(uint8_t *));
+            uint8_t *encoded_u8 = (uint8_t *)malloc(d_encoded_length * sizeof(uint8_t));
             if (d_code_type == RATE_1_2)
             {
                 int j = 0;
@@ -150,6 +150,10 @@ namespace codings
 
             for (int i = 0; i < d_encoded_length; i++)
                 codeword[i / 8] = codeword[i / 8] << 1 | encoded_u8[i];
+
+            free(bits_in);
+            free(encoded);
+            free(encoded_u8);
         }
 
         void CCSDSTurbo::decode(float *codeword, uint8_t *frame, int iterations)
