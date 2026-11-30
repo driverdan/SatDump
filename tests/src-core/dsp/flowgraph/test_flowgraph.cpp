@@ -439,6 +439,64 @@ TEST_CASE("ndsp Flowgraph stop ends a graph driven by an endless source", "[dsp]
         REQUIRE_THAT(out[i], WithinAbs(cos(2 * M_PI * 0.1 * i), 1e-3));
 }
 
+namespace
+{
+    // Lets a test hold run() while it starts the blocks
+    struct StartGate
+    {
+        std::atomic<bool> entered{false};
+        std::atomic<bool> release{false};
+    };
+    StartGate start_gate;
+
+    // Endless source whose start() signals, then waits for start_gate.release.
+    // Same d_id as WaveformBlock<float>, so register it in place of that one
+    class GatedWaveformBlock : public WaveformBlock<float>
+    {
+    public:
+        void start() override
+        {
+            start_gate.entered = true;
+            ndsp_test::waitUntil([]() { return start_gate.release.load(); });
+            WaveformBlock<float>::start();
+        }
+    };
+} // namespace
+
+TEST_CASE("ndsp Flowgraph stop while run is starting the blocks", "[dsp][flowgraph][run]")
+{
+    // stop() comes while run() is in the source's start(), before Block::start()
+    start_gate.entered = false;
+    start_gate.release = false;
+    ndsp_test::TempFile out_file;
+    auto fg = std::make_shared<Flowgraph>();
+    registerNodeSimple<GatedWaveformBlock>(*fg, "IO/Gated Waveform F");
+    registerNodeSimple<FileSinkBlock<float>>(*fg, "IO/File Sink F");
+    addBlock(*fg, "waveform_f", {{"freq", 100.0}, {"samprate", 1000.0}});
+    addBlock(*fg, "file_sink_f", {{"file", out_file.str()}});
+    nlohmann::json j = fg->getJSON();
+    j["links"] = {link(0, ioIds(j["nodes"][0], true)[0], ioIds(j["nodes"][1], false)[0])};
+    fg->setJSON(j);
+
+    std::shared_ptr<std::atomic<bool>> stopped;
+    bool entered = false;
+    bool ran = runFlowgraph(fg,
+                            [&]()
+                            {
+                                entered = ndsp_test::waitUntil([]() { return start_gate.entered.load(); });
+                                // Detached : a stop() that never returns must not hang the binary
+                                stopped = ndsp_test::runDetached([fg]() { fg->stop(); });
+                                // Let stop() reach the blocks (or wait for run()) before they start
+                                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                                start_gate.release = true;
+                            });
+    CHECK(entered);
+    // run() only returns if the stop was not lost
+    REQUIRE(ran);
+    CHECK(ndsp_test::waitUntil([&]() { return stopped->load(); }));
+    CHECK_FALSE(fg->isRunning());
+}
+
 TEST_CASE("ndsp Flowgraph stop while the flowgraph is still starting", "[dsp][flowgraph][run]")
 {
     // stop() can land before, while or after run() starts the blocks.

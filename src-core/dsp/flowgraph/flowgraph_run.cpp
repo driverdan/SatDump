@@ -246,7 +246,10 @@ namespace satdump
 
             void Flowgraph::stop()
             {
-                // Waits for run() to finish starting the blocks
+                // Waits for run() to finish starting the blocks. Held while
+                // the blocks are stopped and joined below : lock order is
+                // run_start_mtx, then each block's blk_th_mtx (as in run()).
+                // Block::stop() must never take run_start_mtx
                 std::lock_guard<std::mutex> lock(run_start_mtx);
                 if (!blocks_started)
                 {

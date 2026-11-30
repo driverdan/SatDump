@@ -408,16 +408,72 @@ TEST_CASE("ndsp Block force stop exits a looping work function", "[dsp][block]")
 TEST_CASE("ndsp Block stop from another thread while start runs", "[dsp][block]")
 {
     // start() writes the thread handle stop() reads (run under TSan to see a race)
+    // Detached threads : a stuck call fails the test instead of hanging the binary
     for (int i = 0; i < 20; i++)
     {
         auto s = std::make_shared<SpinBlock>();
-        auto started = std::async(std::launch::async, [s]() { s->start(); });
-        auto stopped = std::async(std::launch::async, [s]() { s->stop(false, true); });
-        REQUIRE(started.wait_for(ndsp_test::kTimeout) == std::future_status::ready);
-        REQUIRE(stopped.wait_for(ndsp_test::kTimeout) == std::future_status::ready);
-        // A stop that landed before start() is a no-op, so stop again
-        auto done = std::async(std::launch::async, [s]() { s->stop(false, true); });
-        REQUIRE(done.wait_for(ndsp_test::kTimeout) == std::future_status::ready);
+        auto started = ndsp_test::runDetached([s]() { s->start(); });
+        auto stopped = ndsp_test::runDetached([s]() { s->stop(false, true); });
+        bool ok = ndsp_test::waitUntil([&]() { return started->load() && stopped->load(); });
+        if (ok)
+        {
+            // A stop that landed before start() is a no-op, so stop again
+            auto done = ndsp_test::runDetached([s]() { s->stop(false, true); });
+            ok = ndsp_test::waitUntil([&]() { return done->load(); });
+        }
+        if (!ok)
+            ndsp_test::leakForever(s);
+        REQUIRE(ok);
+    }
+}
+
+namespace
+{
+    // Loops on work() until stopped (forced or stop_now). init(), called by
+    // start() with the thread lock held, waits until the test releases it
+    class LatchedInitBlock : public Block
+    {
+    public:
+        std::atomic<bool> in_init{false};
+        std::atomic<bool> release{false};
+        LatchedInitBlock() : Block("latched_init", {}, {}) {}
+        void init() override
+        {
+            in_init = true;
+            ndsp_test::waitUntil([this]() { return release.load(); });
+        }
+        bool work() override
+        {
+            std::this_thread::sleep_for(std::chrono::microseconds(100));
+            return work_should_exit;
+        }
+        nlohmann::json get_cfg(std::string key) override { throw satdump_exception(key); }
+        cfg_res_t set_cfg(std::string key, nlohmann::json) override { throw satdump_exception(key); }
+    };
+} // namespace
+
+TEST_CASE("ndsp Block stop waiting on a start in progress stops the thread it starts", "[dsp][block]")
+{
+    // stop() sets its exit flags, then waits for the lock start() holds.
+    // start() then resets them : stop() must set them again before joining
+    for (bool stop_now : {false, true})
+    {
+        DYNAMIC_SECTION((stop_now ? "stop_now" : "force"))
+        {
+            auto s = std::make_shared<LatchedInitBlock>();
+            auto started = ndsp_test::runDetached([s]() { s->start(); });
+            REQUIRE(ndsp_test::waitUntil([&]() { return s->in_init.load(); }));
+            auto stopped = ndsp_test::runDetached([s, stop_now]() { s->stop(stop_now, !stop_now); });
+            // Let stop() set its flags and block on the lock
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            CHECK_FALSE(stopped->load());
+            s->release = true;
+
+            bool ok = ndsp_test::waitUntil([&]() { return started->load() && stopped->load(); });
+            if (!ok)
+                ndsp_test::leakForever(s);
+            REQUIRE(ok);
+        }
     }
 }
 

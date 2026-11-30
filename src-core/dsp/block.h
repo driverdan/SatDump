@@ -499,6 +499,12 @@ namespace satdump
                 // The flags above are set before locking : another stop() may
                 // hold the lock, waiting for the thread they make exit
                 std::lock_guard<std::mutex> lock(blk_th_mtx);
+                // A start() holding the lock meanwhile reset them : set them again
+                // for the thread it started, else nothing tells it to exit
+                if (stop_now)
+                    work_should_exit = true;
+                if (force)
+                    blk_should_run = false;
                 if (blk_th.joinable())
                     blk_th.join();
                 blk_should_run = false;
