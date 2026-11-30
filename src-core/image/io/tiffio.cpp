@@ -1,5 +1,6 @@
 #include "../io.h"
 #include "../meta.h"
+#include "writer_utils.h"
 #include "projection/standard/proj_json.h"
 #include "image/geotiff/geotiff.h"
 #include "core/exception.h"
@@ -29,6 +30,11 @@ namespace satdump
                 return;
             }
 
+            writer_check_channels(d_channels, "TIFF", file);
+
+            // Samples are stored as 8 or 16 bits, other depths are scaled to those
+            int file_depth = writer_file_depth(d_depth);
+
             TIFF *tif = TIFFOpen(file.c_str(), "w");
             if (!tif)
                 throw satdump_exception("cannot open " + file + ": " + strerror(errno));
@@ -38,18 +44,19 @@ namespace satdump
                 TIFFSetField(tif, TIFFTAG_IMAGEWIDTH, d_width);
                 TIFFSetField(tif, TIFFTAG_IMAGELENGTH, d_height);
                 TIFFSetField(tif, TIFFTAG_SAMPLESPERPIXEL, d_channels);
-                TIFFSetField(tif, TIFFTAG_BITSPERSAMPLE, d_depth);
+                TIFFSetField(tif, TIFFTAG_BITSPERSAMPLE, file_depth);
                 TIFFSetField(tif, TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT);
                 TIFFSetField(tif, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
-                TIFFSetField(tif, TIFFTAG_PHOTOMETRIC, d_channels == 1 ? PHOTOMETRIC_MINISBLACK : PHOTOMETRIC_RGB);
-                if (d_channels == 4)
+                // Gray+alpha is gray with an extra sample, as RGBA is RGB with one
+                TIFFSetField(tif, TIFFTAG_PHOTOMETRIC, d_channels <= 2 ? PHOTOMETRIC_MINISBLACK : PHOTOMETRIC_RGB);
+                if (d_channels == 2 || d_channels == 4)
                 {
                     uint16_t out[1];
                     out[0] = EXTRASAMPLE_UNASSALPHA;
                     TIFFSetField(tif, TIFFTAG_EXTRASAMPLES, 1, &out);
                 }
 
-                tsize_t linebytes = d_channels * d_width * (d_depth == 8 ? sizeof(uint8_t) : sizeof(uint16_t));
+                tsize_t linebytes = d_channels * d_width * (file_depth == 8 ? sizeof(uint8_t) : sizeof(uint16_t));
 
                 unsigned char *buf = NULL;
                 if (TIFFScanlineSize(tif) == linebytes)
@@ -64,15 +71,15 @@ namespace satdump
                     for (size_t x = 0; x < d_width; x++)
                     {
                         size_t i2 = /*((d_height - 1) - y)*/ y * d_width + x;
-                        if (d_depth == 8)
+                        if (file_depth == 8)
                         {
                             for (int i = 0; i < d_channels; i++)
-                                ((uint8_t *)buf)[x * d_channels + i] = img.get(i, i2);
+                                ((uint8_t *)buf)[x * d_channels + i] = writer_scale_sample(img.get(i, i2), d_depth, 8);
                         }
-                        else if (d_depth == 16)
+                        else
                         {
                             for (int i = 0; i < d_channels; i++)
-                                ((uint16_t *)buf)[x * d_channels + i] = img.get(i, i2);
+                                ((uint16_t *)buf)[x * d_channels + i] = writer_scale_sample(img.get(i, i2), d_depth, 16);
                         }
                     }
 

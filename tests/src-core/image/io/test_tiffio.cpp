@@ -81,6 +81,102 @@ TEST_CASE("image::save_tiff / load_tiff round-trip exactly", "[image][io][tiff]"
     CHECK_FALSE(img::has_metadata_proj_cfg(out));
 }
 
+// Issue #158: gray+alpha images were written as 2-sample RGB, which is not a valid TIFF
+TEST_CASE("image::save_tiff writes gray+alpha images as gray with an alpha sample", "[image][io][tiff]")
+{
+    auto depth = GENERATE(8, 16);
+    INFO("depth " << depth);
+    image_test::TempDir dir;
+    std::string path = dir.file("ga.tif");
+    Image in = image_test::makePattern(depth, 5, 4, 2);
+    img::save_tiff(in, path);
+
+    {
+        TIFF *tif = TIFFOpen(path.c_str(), "r");
+        REQUIRE(tif != nullptr);
+        uint16_t photometric = 0, spp = 0, extra_count = 0;
+        uint16_t *extra = nullptr;
+        CHECK(TIFFGetField(tif, TIFFTAG_PHOTOMETRIC, &photometric));
+        CHECK(TIFFGetField(tif, TIFFTAG_SAMPLESPERPIXEL, &spp));
+        CHECK(photometric == PHOTOMETRIC_MINISBLACK);
+        CHECK(spp == 2);
+        REQUIRE(TIFFGetField(tif, TIFFTAG_EXTRASAMPLES, &extra_count, &extra));
+        REQUIRE(extra_count == 1);
+        CHECK(extra[0] == EXTRASAMPLE_UNASSALPHA);
+        TIFFClose(tif);
+    }
+
+    Image out;
+    img::load_tiff(out, path);
+    REQUIRE(image_test::sameShape(out, in));
+    CHECK(image_test::samePixels(out, in));
+}
+
+// Issue #158: other depths were written with the wrong sample size
+TEST_CASE("image::save_tiff scales depths other than 8 and 16", "[image][io][tiff]")
+{
+    auto depth = GENERATE(1, 4, 7, 10, 12);
+    auto channels = GENERATE(1, 2, 3, 4);
+    INFO("depth " << depth << " channels " << channels);
+    image_test::TempDir dir;
+    std::string path = dir.file("depth.tif");
+    Image in = image_test::makePattern(depth, 9, 5, channels);
+    img::save_tiff(in, path);
+
+    Image out;
+    img::load_tiff(out, path);
+    Image ref = image_test::scaledTo(in, depth > 8 ? 16 : 8);
+    REQUIRE(image_test::sameShape(out, ref));
+    CHECK(image_test::samePixels(out, ref));
+}
+
+// Image does not keep samples within its depth: those above it are written as the maximum
+TEST_CASE("image::save_tiff clamps samples above the image depth", "[image][io][tiff]")
+{
+    image_test::TempDir dir;
+    std::string path = dir.file("clamp.tif");
+
+    SECTION("scaled up")
+    {
+        // 10-bit: 1500 is out of range, 1023 is the maximum, 0 the minimum
+        Image in(10, 3, 1, 1);
+        in.set(0, 1500);
+        in.set(1, 1023);
+        in.set(2, 0);
+        img::save_tiff(in, path);
+        Image out;
+        img::load_tiff(out, path);
+        REQUIRE(out.width() == 3);
+        CHECK(out.get(0, 0) == 65535);
+        CHECK(out.get(0, 1) == 65535);
+        CHECK(out.get(0, 2) == 0);
+    }
+
+    SECTION("below 8 bits")
+    {
+        // 4-bit: 200 is out of range, 5 is a third of the range
+        Image in(4, 2, 1, 1);
+        in.set(0, 200);
+        in.set(1, 5);
+        img::save_tiff(in, path);
+        Image out;
+        img::load_tiff(out, path);
+        REQUIRE(out.depth() == 8);
+        REQUIRE(out.width() == 2);
+        CHECK(out.get(0, 0) == 255);
+        CHECK(out.get(0, 1) == 85);
+    }
+}
+
+TEST_CASE("image::save_tiff refuses channel counts it cannot store", "[image][io][tiff]")
+{
+    image_test::TempDir dir;
+    std::string path = dir.file("five.tif");
+    Image in = image_test::makePattern(8, 2, 2, 5);
+    CHECK_THROWS_WITH(img::save_tiff(in, path), ContainsSubstring("5-channel"));
+    CHECK_FALSE(std::filesystem::exists(path));
+}
+
 TEST_CASE("image::load_tiff reads tiled TIFFs", "[image][io][tiff]")
 {
     // Tiled 8-bit RGB file written directly with libtiff, 20x20 with 16x16 tiles

@@ -45,6 +45,22 @@ namespace image_test
         return img;
     }
 
+    // img scaled to an image of the given depth, the full range onto the full range,
+    // as the writers of formats with only 8- and 16-bit samples store it
+    inline satdump::image::Image scaledTo(satdump::image::Image &img, int depth)
+    {
+        satdump::image::Image out(depth, img.width(), img.height(), img.channels());
+        for (size_t i = 0; i < img.size(); i++)
+        {
+            int64_t v = img.get(i);
+            if (img.depth() > depth)
+                out.set(i, v >> (img.depth() - depth));
+            else
+                out.set(i, v * out.maxval() / img.maxval());
+        }
+        return out;
+    }
+
     inline bool sameShape(satdump::image::Image &a, satdump::image::Image &b) { return a.depth() == b.depth() && a.width() == b.width() && a.height() == b.height() && a.channels() == b.channels(); }
 
     inline bool samePixels(satdump::image::Image &a, satdump::image::Image &b)

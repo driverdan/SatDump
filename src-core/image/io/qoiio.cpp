@@ -1,4 +1,5 @@
 #include "../io.h"
+#include "writer_utils.h"
 #include <cerrno>
 #include <cstring>
 #define QOI_IMPLEMENTATION 1
@@ -25,8 +26,10 @@ namespace satdump
                 return;
             }
 
-            int final_channels = d_channels == 4 ? 4 : 3;
-            int d_shift = d_depth - 8;
+            writer_check_channels(d_channels, "QOI", file);
+
+            // QOI only stores RGB or RGBA: gray is written as RGB, gray+alpha as RGBA
+            int final_channels = (d_channels == 2 || d_channels == 4) ? 4 : 3;
 
             uint8_t *qoi_buffer = new uint8_t[d_width * d_height * final_channels];
 
@@ -34,13 +37,24 @@ namespace satdump
             {
                 for (size_t i = 0; i < d_width * d_height; i++)
                     for (int c = 0; c < final_channels; c++)
-                        qoi_buffer[i * final_channels + c] = img.get(i) >> d_shift;
+                        qoi_buffer[i * final_channels + c] = writer_scale_sample(img.get(i), d_depth, 8);
             }
-            else if (d_channels == 3 || d_channels == 4)
+            else if (d_channels == 2)
+            {
+                for (size_t i = 0; i < d_width * d_height; i++)
+                {
+                    uint8_t gray = writer_scale_sample(img.get(0, i), d_depth, 8);
+                    qoi_buffer[i * final_channels + 0] = gray;
+                    qoi_buffer[i * final_channels + 1] = gray;
+                    qoi_buffer[i * final_channels + 2] = gray;
+                    qoi_buffer[i * final_channels + 3] = writer_scale_sample(img.get(1, i), d_depth, 8);
+                }
+            }
+            else
             {
                 for (size_t i = 0; i < d_width * d_height; i++)
                     for (int c = 0; c < final_channels; c++)
-                        qoi_buffer[i * final_channels + c] = img.get(c, i) >> d_shift;
+                        qoi_buffer[i * final_channels + c] = writer_scale_sample(img.get(c, i), d_depth, 8);
             }
 
             qoi_desc desc;

@@ -39,6 +39,98 @@ TEST_CASE("image::save_qoi stores 16-bit images as 8-bit", "[image][io][qoi]")
     CHECK(image_test::samePixels(out, ref));
 }
 
+// Issue #158: the buffer of a gray+alpha image was left uninitialised
+TEST_CASE("image::save_qoi stores gray+alpha images as RGBA", "[image][io][qoi]")
+{
+    auto depth = GENERATE(1, 4, 7, 8, 10, 12, 16);
+    INFO("depth " << depth);
+    image_test::TempDir dir;
+    std::string path = dir.file("ga.qoi");
+    Image in = image_test::makePattern(depth, 6, 4, 2);
+    img::save_qoi(in, path);
+
+    Image out;
+    img::load_qoi(out, path);
+    REQUIRE(out.depth() == 8);
+    REQUIRE(out.channels() == 4);
+    REQUIRE(out.width() == in.width());
+    REQUIRE(out.height() == in.height());
+    Image ref = image_test::scaledTo(in, 8);
+    for (size_t i = 0; i < in.width() * in.height(); i++)
+    {
+        INFO("pixel " << i);
+        CHECK(out.get(0, i) == ref.get(0, i));
+        CHECK(out.get(1, i) == ref.get(0, i));
+        CHECK(out.get(2, i) == ref.get(0, i));
+        CHECK(out.get(3, i) == ref.get(1, i));
+    }
+}
+
+// Issue #158: depths below 8 shifted by a negative amount
+TEST_CASE("image::save_qoi scales depths other than 8 and 16", "[image][io][qoi]")
+{
+    auto depth = GENERATE(1, 4, 7, 10, 12);
+    auto channels = GENERATE(1, 3, 4);
+    INFO("depth " << depth << " channels " << channels);
+    image_test::TempDir dir;
+    std::string path = dir.file("depth.qoi");
+    Image in = image_test::makePattern(depth, 7, 5, channels);
+    img::save_qoi(in, path);
+
+    Image out;
+    img::load_qoi(out, path);
+    Image ref = image_test::scaledTo(in, 8);
+    REQUIRE(image_test::sameShape(out, ref));
+    CHECK(image_test::samePixels(out, ref));
+}
+
+// Image does not keep samples within its depth: those above it are written as the maximum
+TEST_CASE("image::save_qoi clamps samples above the image depth", "[image][io][qoi]")
+{
+    image_test::TempDir dir;
+    std::string path = dir.file("clamp.qoi");
+
+    SECTION("scaled down")
+    {
+        // 10-bit, stored as 8: 1500 is out of range, 1023 is the maximum, 0 the minimum
+        Image in(10, 3, 1, 1);
+        in.set(0, 1500);
+        in.set(1, 1023);
+        in.set(2, 0);
+        img::save_qoi(in, path);
+        Image out;
+        img::load_qoi(out, path);
+        REQUIRE(out.width() == 3);
+        CHECK(out.get(0, 0) == 255);
+        CHECK(out.get(0, 1) == 255);
+        CHECK(out.get(0, 2) == 0);
+    }
+
+    SECTION("below 8 bits")
+    {
+        // 4-bit: 200 is out of range, 5 is a third of the range
+        Image in(4, 2, 1, 1);
+        in.set(0, 200);
+        in.set(1, 5);
+        img::save_qoi(in, path);
+        Image out;
+        img::load_qoi(out, path);
+        REQUIRE(out.depth() == 8);
+        REQUIRE(out.width() == 2);
+        CHECK(out.get(0, 0) == 255);
+        CHECK(out.get(0, 1) == 85);
+    }
+}
+
+TEST_CASE("image::save_qoi refuses channel counts it cannot store", "[image][io][qoi]")
+{
+    image_test::TempDir dir;
+    std::string path = dir.file("five.qoi");
+    Image in = image_test::makePattern(8, 2, 2, 5);
+    CHECK_THROWS_WITH(img::save_qoi(in, path), ContainsSubstring("5-channel"));
+    CHECK_FALSE(std::filesystem::exists(path));
+}
+
 TEST_CASE("image::save_qoi marks single-channel files with a trailing byte", "[image][io][qoi]")
 {
     image_test::TempDir dir;
