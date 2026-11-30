@@ -61,16 +61,17 @@ public:
 
     double interpolate(double xvalue)
     {
+        if (xy.size() == 0)
+            return 0;
+        if (xy.size() == 1)
+            return xy[0].second;
+
+        // First node >= xvalue, then use the segment ending at it, clamped
+        // to the first / last segment for extrapolation
         int start_pos = 0;
         while (start_pos < (int)xy.size() && xvalue > xy[start_pos].first)
             start_pos++;
-
-        if (start_pos + 1 == (int)xy.size() )
-            start_pos--;
-        if (start_pos >= (int)xy.size() )
-            start_pos = xy.size()-2;
-        if (start_pos == 0)
-            start_pos++;
+        start_pos = std::clamp(start_pos - 1, 0, (int)xy.size() - 2);
 
         double x1 = xy[start_pos].first;
         double x2 = xy[start_pos + 1].first;
