@@ -1,5 +1,6 @@
 #include "common/dsp/buffer.h"
 #include "common/dsp/dsp_test_helpers.h"
+#include "helpers/guards.h"
 #include <catch2/catch_test_macros.hpp>
 #include <atomic>
 #include <cstdint>
@@ -34,6 +35,15 @@ TEST_CASE("Default stream and ring buffer sizes", "[common][dsp][buffer]")
 {
     CHECK(dsp::STREAM_BUFFER_SIZE == 1000000);
     CHECK(dsp::RING_BUF_SZ == 1000000);
+}
+
+TEST_CASE("stream reports its buffer size", "[common][dsp][buffer]")
+{
+    dsp::stream<int> s(16);
+    CHECK(s.getBufferSize() == 16);
+    test_helpers::ValueGuard size_guard(dsp::STREAM_BUFFER_SIZE, 64);
+    dsp::stream<float> d;
+    CHECK(d.getBufferSize() == 64);
 }
 
 TEST_CASE("stream swap hands data from writer to reader", "[common][dsp][buffer]")
