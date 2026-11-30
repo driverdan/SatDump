@@ -1,4 +1,5 @@
 #include "../io.h"
+#include "writer_utils.h"
 #include "core/exception.h"
 #include "logger.h"
 #include <cerrno>
@@ -25,6 +26,12 @@ namespace satdump
                 return;
             }
 
+            writer_check_channels(d_channels, "PNG", file);
+
+            // Samples are stored as 8 or 16 bits, other depths are scaled to those
+            // (PNG has no depths below 8 but for gray, and those need packed rows)
+            int file_depth = writer_file_depth(d_depth);
+
             FILE *fp = fopen(file.c_str(), "wb");
             if (!fp)
                 throw satdump_exception("cannot open " + file + ": " + strerror(errno));
@@ -38,8 +45,8 @@ namespace satdump
                 abort();
 
             // Allocated before setjmp(), so that the error path below can free it
-            png_byte *const image_row = new png_byte[img.typesize() * d_channels * d_width];
-            memset(image_row, 0, img.typesize() * d_channels * d_width);
+            png_byte *const image_row = new png_byte[(file_depth / 8) * d_channels * d_width];
+            memset(image_row, 0, (file_depth / 8) * d_channels * d_width);
 
             // A write error (a full disk...) comes back here
             if (setjmp(png_jmpbuf(png)))
@@ -56,35 +63,40 @@ namespace satdump
             int color_type = 0;
             if (d_channels == 1)
                 color_type = PNG_COLOR_TYPE_GRAY;
+            else if (d_channels == 2)
+                color_type = PNG_COLOR_TYPE_GRAY_ALPHA;
             else if (d_channels == 3)
                 color_type = PNG_COLOR_TYPE_RGB;
             else if (d_channels == 4)
                 color_type = PNG_COLOR_TYPE_RGBA;
 
-            png_set_IHDR(png, info, d_width, d_height, d_depth, color_type, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+            png_set_IHDR(png, info, d_width, d_height, file_depth, color_type, PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
             if (fast) // Fast-saving, disabling all filters. This has a minor impact on compression perfs but huge on saving speed
                 png_set_filter(png, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_NONE);
             png_write_info(png, info);
 
             // Write row-per-row to save up on memory
             {
-                if (d_depth == 8)
+                if (file_depth == 8)
                 {
                     for (size_t row = 0; row < d_height; row++)
                     {
                         for (int c = 0; c < d_channels; c++)
                             for (size_t i = 0; i < d_width; i++)
-                                image_row[i * d_channels + c] = img.get(c, i, row);
+                                image_row[i * d_channels + c] = writer_scale_sample(img.get(c, i, row), d_depth, 8);
                         png_write_row(png, image_row);
                     }
                 }
-                else if (d_depth == 16)
+                else
                 {
                     for (size_t row = 0; row < d_height; row++)
                     {
                         for (int c = 0; c < d_channels; c++)
                             for (size_t i = 0; i < d_width; i++)
-                                ((uint16_t *)image_row)[i * d_channels + c] = INVERT_ENDIAN_16(img.get(c, i, row));
+                            {
+                                uint16_t v = writer_scale_sample(img.get(c, i, row), d_depth, 16);
+                                ((uint16_t *)image_row)[i * d_channels + c] = INVERT_ENDIAN_16(v);
+                            }
                         png_write_row(png, image_row);
                     }
                 }
