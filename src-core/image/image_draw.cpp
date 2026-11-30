@@ -119,7 +119,10 @@ namespace satdump
 
             while (!(x0 == x1 && y0 == y1))
             {
-                draw_pixel(x0, y0, color);
+                // The end point is excluded, so it may be one past the last column or row
+                // (e.g. a span covering [x0, d_width)). The pixels there are not in the image (#154)
+                if (x0 < (int)d_width && y0 < (int)d_height)
+                    draw_pixel(x0, y0, color);
 
                 e2 = err;
 

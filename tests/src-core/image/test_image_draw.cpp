@@ -116,14 +116,61 @@ TEST_CASE("image::Image draw_line ignores lines with out of range endpoints", "[
     CHECK(litPixels(img).empty());
 }
 
-// Bug: image_draw.cpp:107: the bounds check uses `x0 > width` instead of `>=`, so a
-// line starting at x == width is accepted and writes past the end of the row
-// (here it wraps onto pixel (0, 1)).
-TEST_CASE("image::Image draw_line rejects a start point at x == width", "[image][image_draw][!shouldfail]")
+// x == width and y == height are past the last column and row. The end point of a
+// line is excluded, so it may sit there, but draw_pixel does not check bounds and the
+// pixels there used to be written past the end of a row, or of the image (#154)
+TEST_CASE("image::Image draw_line skips the pixels at x == width or y == height", "[image][image_draw]")
 {
-    Image img(8, 4, 4, 1);
-    img.draw_line(4, 0, 4, 1, {1.0});
-    CHECK(litPixels(img).empty());
+    SECTION("vertical line at x == width")
+    {
+        // Would wrap onto the next row
+        Image img(8, 4, 4, 1);
+        img.draw_line(4, 0, 4, 3, {1.0});
+        CHECK(litPixels(img).empty());
+    }
+
+    SECTION("horizontal line at y == height")
+    {
+        // One row past the last one; with a second channel it would land on channel 1
+        Image img(8, 4, 4, 2);
+        img.draw_line(0, 4, 3, 4, {1.0, 1.0});
+        CHECK(litPixels(img).empty());
+        for (int x = 0; x < 4; x++)
+            for (int y = 0; y < 4; y++)
+                CHECK(img.get(1, x, y) == 0);
+    }
+
+    SECTION("steep line ending at x == width, y == height")
+    {
+        // The last step before the end point is (4, 3), at x == width
+        Image img(8, 4, 4, 1);
+        img.draw_line(3, 0, 4, 4, {1.0});
+        CHECK(litPixels(img) == PixelSet{{3, 0}, {3, 1}, {3, 2}});
+    }
+
+    SECTION("a span ending at x == width covers the last column")
+    {
+        Image img(8, 4, 4, 1);
+        img.draw_line(1, 3, 4, 3, {1.0});
+        CHECK(litPixels(img) == PixelSet{{1, 3}, {2, 3}, {3, 3}});
+    }
+
+    SECTION("further out is still rejected")
+    {
+        Image img(8, 4, 4, 1);
+        img.draw_line(5, 0, 5, 3, {1.0});
+        img.draw_line(0, 0, 3, 5, {1.0});
+        CHECK(litPixels(img).empty());
+    }
+}
+
+TEST_CASE("image::Image draw_rectangle filled up to the image edge", "[image][image_draw]")
+{
+    // A filled rectangle covers [x0, x1) x [y0, y1), so x1 == width and y1 == height reach the edges
+    Image img(8, 4, 3, 2);
+    img.draw_rectangle(2, 1, 4, 3, {1.0, 1.0}, true);
+    CHECK(litPixels(img) == PixelSet{{2, 1}, {3, 1}, {2, 2}, {3, 2}});
+    CHECK(img.get(1, 0, 0) == 0);
 }
 
 TEST_CASE("image::Image draw_rectangle filled and outlined", "[image][image_draw]")

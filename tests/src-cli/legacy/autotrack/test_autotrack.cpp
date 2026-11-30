@@ -356,11 +356,22 @@ TEST_CASE("AutoTrackApp sets its FFT up when enabled", "[cli][legacy][autotrack]
         // Set once in the constructor, and again when the source starts: 48000 / 20 samples per FFT
         CHECK(env.log.contains("FFT Rate 2400, Samplerate 48000, Final Size 1024, Skip 1376", slog::LOG_TRACE));
 
-        // /fft.jpeg is not requested: drawing the plot writes out of bounds (see
-        // #154). The FFT branch is only enabled by such a request, so the
-        // heartbeat has nothing to shut down.
+        // The FFT branch is only enabled by a request for the plot, so before one
+        // the heartbeat has nothing to shut down
         app.web_heartbeat();
         CHECK_FALSE(env.log.contains("Enabling FFT"));
+
+        // Drawing the plot used to write past the end of the image (#154)
+        HttpResponse fft = httpRequest(port, "/fft.jpeg");
+        REQUIRE(fft.ok);
+        CHECK(fft.hasHeader("Content-Type: image/jpeg"));
+        REQUIRE(fft.body.size() > 4);
+        CHECK((uint8_t)fft.body[0] == 0xFF);
+        CHECK((uint8_t)fft.body[1] == 0xD8);
+        CHECK(env.log.contains("Enabling FFT", slog::LOG_TRACE));
+
+        // It was just requested, so the heartbeat keeps it running
+        app.web_heartbeat();
         CHECK_FALSE(env.log.contains("Shutting down FFT"));
 
         // The rest of the status is served as usual
