@@ -112,7 +112,9 @@ namespace ccsds
     {
         // CRC-32/ISO-HDLC (reflected, init and final XOR 0xFFFFFFFF), stored big-endian.
         // Checked against recorded GK-2A UHRIT packets: it only covers the user data,
-        // not the primary header or the 8-byte secondary header.
+        // not the primary header or the 8-byte secondary header. This deliberately differs from
+        // the GK2A UHRIT Mission Specification (Table 6.3), which says the CRC includes both
+        // headers: real UHRIT packets only match a CRC computed over the user data.
         int start = pkt.header.secondary_header_flag ? 8 : 0;
         if ((int)pkt.payload.size() < start + 4)
             return false;
