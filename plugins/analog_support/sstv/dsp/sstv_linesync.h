@@ -66,7 +66,7 @@ namespace satdump
                 memset(sync_line_buffer, 0, sync_line_buffer_len * sizeof(float));
 
                 for (int i = 0; i < sync_length; i++)
-                    sync.push_back(calcValFromFreq(1200));
+                    sync.push_back(calcValFromFreq(sync_freq));
 
                 minval = calcValFromFreq(sync_freq);
                 minvalimg = calcValFromFreq(pixelmin_freq);
@@ -77,7 +77,7 @@ namespace satdump
             {
                 nlohmann::ordered_json p;
                 add_param_simple(p, "samplerate", "float");
-                add_param_simple(p, "line_time", "int");
+                add_param_simple(p, "line_time", "float");
                 add_param_simple(p, "sync_time", "float");
                 add_param_simple(p, "sync_freq", "float");
                 add_param_simple(p, "pixelmin_freq", "float");
