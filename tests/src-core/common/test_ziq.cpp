@@ -2,10 +2,12 @@
 #include "helpers/temp_files.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <vector>
+#include <zstd.h>
 
 namespace
 {
@@ -25,6 +27,53 @@ namespace
             out.push_back(len >> (8 * i));
         out.insert(out.end(), annotation.begin(), annotation.end());
         return out;
+    }
+
+    // The reader reads the compressed data in blocks of this size (ZIQ_DECOMPRESS_BUFSIZE)
+    const size_t ZIQ_BLOCK = 8192;
+
+    // Distinct samples, so a sample read twice or out of order is noticed
+    std::vector<complex_t> testSamples(int n, float offset)
+    {
+        std::vector<complex_t> out(n);
+        for (int i = 0; i < n; i++)
+            out[i] = complex_t(offset + i, -offset - i);
+        return out;
+    }
+
+    // One complete zstd frame holding the samples
+    std::vector<uint8_t> zstdFrame(const std::vector<complex_t> &samples)
+    {
+        size_t size = samples.size() * sizeof(complex_t);
+        std::vector<uint8_t> out(ZSTD_compressBound(size));
+        size_t ret = ZSTD_compress(out.data(), out.size(), samples.data(), size, 1);
+        REQUIRE_FALSE(ZSTD_isError(ret));
+        out.resize(ret);
+        return out;
+    }
+
+    // zstd skippable frame of exactly total_size bytes (>= 8), its content filled with fill
+    std::vector<uint8_t> skippableFrame(size_t total_size, uint8_t fill)
+    {
+        REQUIRE(total_size >= 8);
+        uint32_t magic = 0x184D2A50, content = total_size - 8;
+        std::vector<uint8_t> out;
+        for (int i = 0; i < 4; i++)
+            out.push_back(magic >> (8 * i));
+        for (int i = 0; i < 4; i++)
+            out.push_back(content >> (8 * i));
+        out.resize(total_size, fill);
+        return out;
+    }
+
+    void append(std::vector<uint8_t> &out, const std::vector<uint8_t> &in) { out.insert(out.end(), in.begin(), in.end()); }
+
+    // Compressed 32-bit ZIQ file with the given payload
+    void writeCompressedZIQ(const std::filesystem::path &path, const std::vector<uint8_t> &payload)
+    {
+        std::vector<uint8_t> file = ziqHeader("ZIQ_", true, 32, 1000000, "");
+        append(file, payload);
+        writeBytes(path, file);
     }
 } // namespace
 
@@ -163,4 +212,77 @@ TEST_CASE("ziq::ziq_reader read fails on a file with a bad signature", "[common]
     ziq::ziq_reader reader(stream);
     complex_t out[4];
     CHECK(reader.read(out, 4) == 1);
+}
+
+// ziq_reader used to give zstd a full block after the short final read of a compressed file,
+// so the stale end of the previous block was decompressed again (#597). The payload is
+// one full block, holding frame A at offset k, then a short block of k bytes holding frame B,
+// so the stale bytes of the short read are frame A.
+TEST_CASE("ziq::ziq_reader does not decompress stale bytes after a short final read", "[common][ziq]")
+{
+    const int na = 64, nb = 48;
+    std::vector<complex_t> a = testSamples(na, 1000), b = testSamples(nb, 2000);
+    std::vector<uint8_t> frame_a = zstdFrame(a), frame_b = zstdFrame(b);
+
+    const size_t k = frame_b.size() + 64;
+    REQUIRE(k + frame_a.size() + 8 <= ZIQ_BLOCK);
+
+    std::vector<uint8_t> payload;
+    append(payload, skippableFrame(k, 0));
+    append(payload, frame_a);
+    append(payload, skippableFrame(ZIQ_BLOCK - payload.size(), 0));
+    REQUIRE(payload.size() == ZIQ_BLOCK);
+    append(payload, frame_b);
+    append(payload, skippableFrame(k - frame_b.size(), 0));
+    REQUIRE(payload.size() == ZIQ_BLOCK + k);
+
+    TempFile f("shortread.ziq");
+    writeCompressedZIQ(f.path, payload);
+
+    std::ifstream stream(f.path, std::ios::binary);
+    ziq::ziq_reader reader(stream);
+
+    std::vector<complex_t> output(na + nb, complex_t(9, 9));
+    reader.read(output.data(), na + nb);
+    int mismatches = 0;
+    for (int i = 0; i < na + nb; i++)
+    {
+        const complex_t &expected = i < na ? a[i] : b[i - na];
+        if (output[i].real != expected.real || output[i].imag != expected.imag)
+            mismatches++;
+    }
+    CHECK(mismatches == 0);
+
+    // The file holds nothing more, so a 32-bit read must leave the output untouched
+    std::vector<complex_t> extra(na, complex_t(9, 9));
+    reader.read(extra.data(), na);
+    int touched = 0;
+    for (int i = 0; i < na; i++)
+        if (extra[i].real != 9 || extra[i].imag != 9)
+            touched++;
+    CHECK(touched == 0);
+}
+
+// Same bug in ziq_reader::seekg (#597). Here the stale bytes of the short final read are the
+// middle of a skippable frame (0xFF), which zstd rejects, so seekg used to report a failure.
+TEST_CASE("ziq::ziq_reader::seekg handles a short final read", "[common][ziq]")
+{
+    std::vector<uint8_t> frame_a = zstdFrame(testSamples(64, 1000)), frame_b = zstdFrame(testSamples(48, 2000));
+
+    const size_t k = std::max(frame_a.size(), frame_b.size()) + 64;
+
+    std::vector<uint8_t> payload;
+    append(payload, frame_a);
+    append(payload, skippableFrame(ZIQ_BLOCK - frame_a.size(), 0xFF));
+    REQUIRE(payload.size() == ZIQ_BLOCK);
+    append(payload, frame_b);
+    append(payload, skippableFrame(k - frame_b.size(), 0));
+    REQUIRE(payload.size() == ZIQ_BLOCK + k);
+
+    TempFile f("shortseek.ziq");
+    writeCompressedZIQ(f.path, payload);
+
+    std::ifstream stream(f.path, std::ios::binary);
+    ziq::ziq_reader reader(stream);
+    CHECK(reader.seekg(payload.size()));
 }

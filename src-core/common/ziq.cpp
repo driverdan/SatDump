@@ -191,7 +191,10 @@ namespace ziq
             while ((size_t)stream.tellg() < pos + annotation_size + 22)
             {
                 stream.read((char *)compressed_buffer, ZIQ_DECOMPRESS_BUFSIZE);
-                zstd_input = {compressed_buffer, (unsigned long)ZIQ_DECOMPRESS_BUFSIZE, 0};
+                size_t read_size = stream.gcount(); // Short at the end of the file
+                if (read_size == 0)
+                    break;
+                zstd_input = {compressed_buffer, read_size, 0};
                 zstd_output = {output_decompressed, max_buffer_size, 0};
                 while (zstd_input.pos < zstd_input.size)
                 {
@@ -215,8 +218,11 @@ namespace ziq
         while (decompressed_cnt <= size && !stream.eof())
         {
             stream.read((char *)compressed_buffer, ZIQ_DECOMPRESS_BUFSIZE);
+            size_t read_size = stream.gcount(); // Short at the end of the file
+            if (read_size == 0)
+                break;
 
-            zstd_input = {compressed_buffer, (unsigned long)ZIQ_DECOMPRESS_BUFSIZE, 0};
+            zstd_input = {compressed_buffer, read_size, 0};
             zstd_output = {&output_decompressed[decompressed_cnt], (unsigned long)(max_buffer_size - decompressed_cnt), 0};
 
             while (zstd_input.pos < zstd_input.size)
