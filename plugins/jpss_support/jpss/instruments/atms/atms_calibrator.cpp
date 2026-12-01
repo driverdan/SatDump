@@ -40,17 +40,18 @@ namespace jpss
             // Frequency of the current channel
             double cfreq = atmsSdrCoeffsPtr.centralFrequency[ich];
 
-            // Calculate warm & shelf PRTs
+            // Calculate warm PRTs
             double warm_prt = 0;
-            double shelf_prts[2];
 
-            calculate_prt_temps(ich, warm_prt, shelf_prts, convCalData, hotCalData, engData);
+            calculate_prt_temps(ich, warm_prt, convCalData, hotCalData, engData);
 
             if (warm_prt == 0)
                 return CALIBRATION_INVALID_VALUE;
 
-            // Always retrieve shelf PRT temperature from the backup
-            double base_plate_temp = shelf_prts[1];
+            // The V shelf temperature stands for the reflector temperature (data dictionary,
+            // reflectorTempOffset; ATBD 6.5.2.2) and for the receiver temperature of the
+            // nonlinearity (ATBD 8.2.3, eq. 103), for every channel.
+            double base_plate_temp = calculate_shelf_temp(SHELF_V, convCalData, hotCalData, engData);
 
             // Transform vshelf prt to radiance
             double prt_vshelf_corr = atmsSdrCoeffsPtr.radianceBandCorrection[0][ich] + atmsSdrCoeffsPtr.radianceBandCorrection[1][ich] * (base_plate_temp + atmsSdrCoeffsPtr.reflectorTempOffset);
@@ -244,7 +245,7 @@ namespace jpss
             return A * taRadiance + reflectorRadiance * B;
         }
 
-        void JpssATMSCalibrator::calculate_prt_temps(int ich, double &atemp_prt, double *bptemp_backup, ATMSCalibPkt &convCalData, ATMSHotCalTempPkt &hotCalData, ATMSHealtStatusPkt &engData)
+        void JpssATMSCalibrator::calculate_prt_temps(int ich, double &atemp_prt, ATMSCalibPkt &convCalData, ATMSHotCalTempPkt &hotCalData, ATMSHealtStatusPkt &engData)
         {
             ///////////////////////////////////////// Calculate warm PRTs
             int num_prt = ich < 15 ? NUM_PRT_KAV : NUM_PRT_WG;
@@ -309,66 +310,62 @@ namespace jpss
 
             // Compute average
             atemp_prt /= double(num_valid_prts);
+        }
 
-            ///////////////////////////////////////// Calculate shelf PRTs
-            for (int i = 0; i < 2; i++)
+        double JpssATMSCalibrator::calculate_shelf_temp(int shelf, ATMSCalibPkt &convCalData, ATMSHotCalTempPkt &hotCalData, ATMSHealtStatusPkt &engData)
+        {
+            // The shelf PRTs are 2-wire PRTs, read with the WG PAM (ATMS calibration data book, 3.3)
+            double rref = convCalData.pamWg;
+            double cref = hotCalData.wgPamCounts;
+            double coff = engData.data[45]; // INDEX_46;
+            double prt_counts = engData.data[SHELF_PRT_HS_WORD[shelf]];
+
+            double r0 = convCalData.prtCoeffShelf[shelf][0];
+            double alpha = convCalData.prtCoeffShelf[shelf][1];
+            double delta = convCalData.prtCoeffShelf[shelf][2];
+            double rc = convCalData.prtCoeffShelf[shelf][3];
+            double r0a = r0 * alpha;
+
+            if (r0 == 0)
             {
-                bptemp_backup[i] = -1;
+                logger->trace("ATMS Calibratior : Bad PRT!");
+                return -1; // Bad PRT
+            }
 
-                int ioff = ich < 15 ? 0 : 2;
+            // Compute PRT resistance, less the resistance of the cable to the PRT
+            // (OAD 474-00448-03-02, 3.2.2.1.1.1)
+            double ri = (rref * (prt_counts - coff)) / (cref - coff) - rc;
 
-                double prt_bp[2] = {ich < 15 ? (double)engData.data[26] : (double)engData.data[25],
-                                    ich < 15 ? (double)engData.data[28] : (double)engData.data[27]};
+            //  Setup initial guess for temperature (degress C)
+            double tguess = ((ri - r0) / r0a) - 1;
+            double degc = tguess + atmsSdrCoeffsPtr.prtConvergence + 1;
 
-                double r0 = convCalData.prtCoeffShelf[i + ioff][0];
-                double alpha = convCalData.prtCoeffShelf[i + ioff][1];
-                double delta = convCalData.prtCoeffShelf[i + ioff][2];
-                double beta = convCalData.prtCoeffShelf[i + ioff][3];
-                double r0a = r0 * alpha;
-
-                if (r0 == 0)
+            // Loop using Newton-Raphson method until temperature converges -
+            // this should happen very quickly. Beta is 0 for the shelf PRTs (OAD 3.2.2.1.1.2).
+            int iloop = 0;
+            while (abs(degc - tguess) > atmsSdrCoeffsPtr.prtConvergence)
+            {
+                tguess = degc;
+                double tg100 = tguess / 100.0;
+                double ft = r0 - ri + (r0a * (tguess - (delta * (tg100 - 1.0) * tg100)));
+                double ftprime = r0a * (1.0 - (delta * ((tguess / 5000.0) - 0.01)));
+                degc = tguess - (ft / ftprime);
+                // Data Integrity: check for infinite loop
+                iloop++;
+                if (iloop > atmsSdrCoeffsPtr.prtLoops)
                 {
-                    logger->trace("ATMS Calibratior : Bad PRT!");
-                    continue; // Bad PRT
-                }
-
-                // Compute PRT resistance
-                double ri = (rref * (double(prt_bp[i]) - coff)) / (cref - coff);
-
-                //  Setup initial guess for temperature (degress C)
-                double tguess = ((ri - r0) / r0a) - 1;
-                double degc = tguess + atmsSdrCoeffsPtr.prtConvergence + 1;
-
-                // Loop using Newton-Raphson method until temperature converges -
-                // this should happen very quickly.
-                int iloop = 0;
-                bool converged = true;
-                while (abs(degc - tguess) > atmsSdrCoeffsPtr.prtConvergence && converged)
-                {
-                    tguess = degc;
-                    double tg100 = tguess / 100.0;
-                    double ft = r0 - ri + (r0a * (tguess - (delta * (tg100 - 1.0) * tg100) - (beta * (tg100 - 1.0) * (pow(tg100, 3)))));
-                    double ftprime = r0a * (1.0 - (delta * ((tguess / 5000.0) - 0.01)) - (beta * (((pow(tguess, 3)) / 2.5e7) - (3.0 * (pow(tguess, 2)) / 1.0e6))));
-                    degc = tguess - (ft / ftprime);
-                    // Data Integrity: check for infinite loop
-                    iloop++;
-                    if (iloop > atmsSdrCoeffsPtr.prtLoops)
-                    {
-                        logger->trace("ATMS Calibratior : Shelf PRT Temp not converging!");
-                        converged = false;
-                    }
-                }
-
-                if (converged)
-                {
-                    if (degc < atmsSdrCoeffsPtr.shelfTemp[0][i + ioff])
-                        bptemp_backup[i] = atmsSdrCoeffsPtr.shelfTemp[0][i + ioff] + 273.15;
-                    else if (degc > atmsSdrCoeffsPtr.shelfTemp[2][i + ioff])
-                        bptemp_backup[i] = atmsSdrCoeffsPtr.shelfTemp[2][i + ioff] + 273.15;
-                    else
-                        bptemp_backup[i] = degc + 273.15;
+                    logger->trace("ATMS Calibratior : Shelf PRT Temp not converging!");
+                    return -1;
                 }
             }
+
+            // Out of range temperatures are set to the bounds
+            if (degc < atmsSdrCoeffsPtr.shelfTemp[0][shelf])
+                return atmsSdrCoeffsPtr.shelfTemp[0][shelf] + 273.15;
+            else if (degc > atmsSdrCoeffsPtr.shelfTemp[2][shelf])
+                return atmsSdrCoeffsPtr.shelfTemp[2][shelf] + 273.15;
+            else
+                return degc + 273.15;
         }
 
         double JpssATMSCalibrator::calculate_avg_warm_cnt(int pos_y, int ich)
