@@ -20,6 +20,9 @@ namespace ziq
         stream.write((char *)&string_size, 8);
         stream.write((char *)cfg.annotation.c_str(), string_size);
 
+        // Absolute max size, should never be reached. Also sizes the sample buffers, compressed or not
+        max_buffer_size = dsp::STREAM_BUFFER_SIZE;
+
         // If compresssed, init compression
         if (cfg.is_compressed)
         {
@@ -29,7 +32,6 @@ namespace ziq
             ZSTD_CCtx_setParameter(zstd_ctx, ZSTD_c_nbWorkers, zst_workers);
 
             // Init buffer
-            max_buffer_size = dsp::STREAM_BUFFER_SIZE; // Abolute max size. Show never be reached
             output_compressed = new uint8_t[max_buffer_size * sizeof(complex_t)];
         }
 
@@ -41,7 +43,8 @@ namespace ziq
 
     ziq_writer::~ziq_writer()
     {
-        ZSTD_freeCCtx(zstd_ctx);
+        if (zstd_ctx != nullptr)
+            ZSTD_freeCCtx(zstd_ctx);
 
         if (cfg.is_compressed)
             delete[] output_compressed;
@@ -131,13 +134,15 @@ namespace ziq
             isValid = false;
         }
 
+        // Absolute max size, should never be reached. Also sizes the sample buffers, compressed or not
+        max_buffer_size = dsp::STREAM_BUFFER_SIZE;
+
         // If compresssed, init compression
         if (cfg.is_compressed)
         {
             zstd_ctx = ZSTD_createDCtx();
 
             // Init buffer
-            max_buffer_size = dsp::STREAM_BUFFER_SIZE; // Abolute max size. Show never be reached
             output_decompressed = new uint8_t[max_buffer_size * sizeof(complex_t)];
             compressed_buffer = new uint8_t[ZIQ_DECOMPRESS_BUFSIZE];
         }
@@ -154,7 +159,8 @@ namespace ziq
 
     ziq_reader::~ziq_reader()
     {
-        ZSTD_freeDCtx(zstd_ctx);
+        if (zstd_ctx != nullptr)
+            ZSTD_freeDCtx(zstd_ctx);
 
         if (cfg.is_compressed)
         {

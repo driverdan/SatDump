@@ -45,17 +45,17 @@ namespace ziq
     private:
         ziq_cfg cfg;
         std::ofstream &stream;
-        int8_t *buffer_i8;
-        int16_t *buffer_i16;
+        int8_t *buffer_i8 = nullptr;
+        int16_t *buffer_i16 = nullptr;
 
     private:
         const int zst_level = 1;
         const int zst_workers = 8;
-        ZSTD_CCtx *zstd_ctx;
+        ZSTD_CCtx *zstd_ctx = nullptr;
         ZSTD_inBuffer zstd_input;
         ZSTD_outBuffer zstd_output;
-        size_t max_buffer_size;
-        uint8_t *output_compressed;
+        size_t max_buffer_size = 0;
+        uint8_t *output_compressed = nullptr;
 
     private:
         int compress_and_write(uint8_t *input, size_t size);
@@ -73,18 +73,18 @@ namespace ziq
         bool isValid;
         ziq_cfg cfg;
         std::ifstream &stream;
-        int8_t *buffer_i8;
-        int16_t *buffer_i16;
+        int8_t *buffer_i8 = nullptr;
+        int16_t *buffer_i16 = nullptr;
         uint64_t annotation_size;
 
     private:
-        ZSTD_DCtx *zstd_ctx;
+        ZSTD_DCtx *zstd_ctx = nullptr;
         ZSTD_inBuffer zstd_input;
         ZSTD_outBuffer zstd_output;
-        size_t max_buffer_size;
-        uint8_t *compressed_buffer;
+        size_t max_buffer_size = 0;
+        uint8_t *compressed_buffer = nullptr;
         int decompressed_cnt;
-        uint8_t *output_decompressed;
+        uint8_t *output_decompressed = nullptr;
 
     private:
         int decompress_at_least(int size);
