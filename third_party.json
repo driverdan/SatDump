@@ -641,13 +641,13 @@
       "version_source": "PREDICT_VERSION_* in predict.h. 3.0.0 is newer than any upstream release (latest v2.0.0), so it tracks master; orbit.c differs from current master by several hundred lines.",
       "license": "GPL-2.0-or-later",
       "local_changes": {
-        "status": "unknown",
-        "details": "Not yet diffed against upstream history."
+        "status": "yes",
+        "details": "orbit.c: predict_parse_tle returns NULL for NULL lines, lines shorter than 68 characters, wrong line numbers or non-digit exponents instead of reading out of bounds, and NUL-terminates the designator (#193). Not yet diffed against upstream history otherwise."
       },
       "consumption": "vendored",
       "upstream_state": "newer-available",
       "update_issue": 300,
-      "notes": "Coordinate with #193."
+      "notes": "predict.h documents the NULL returns of predict_parse_tle added for #193."
     },
     {
       "id": "rapidxml",

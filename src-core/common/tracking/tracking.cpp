@@ -1,4 +1,5 @@
 #include "tracking.h"
+#include "core/exception.h"
 
 extern "C"
 {
@@ -10,6 +11,8 @@ namespace satdump
     SatelliteTracker::SatelliteTracker(TLE tle)
     {
         satellite_object = predict_parse_tle(tle.line1.c_str(), tle.line2.c_str());
+        if (satellite_object == nullptr)
+            throw satdump_exception("Invalid TLE for NORAD #" + std::to_string(tle.norad) + "!");
     }
 
     SatelliteTracker::SatelliteTracker(nlohmann::json ephem)

@@ -135,7 +135,8 @@ typedef struct {
  *
  * \param tle_line_1 First line of NORAD two-line element set string
  * \param tle_line_2 Second line of NORAD two-line element set string
- * \return Processed TLE parameters
+ * \return Processed TLE parameters, or NULL if a line is NULL, shorter than 68 characters, does not
+ * start with its line number, or has a non-digit exponent (or if memory allocation fails)
  * \copyright GPLv2+
  **/
 predict_orbital_elements_t* predict_parse_tle(const char *tle_line_1, const char *tle_line_2);
