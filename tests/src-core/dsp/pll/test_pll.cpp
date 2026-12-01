@@ -215,8 +215,6 @@ TEST_CASE("ndsp FLLBandEdgeBlock configuration round-trip", "[dsp][pll]")
 
 TEST_CASE("ndsp PLLCarrierTrackingBlock default configuration", "[dsp][pll]")
 {
-    // Only the getters are exercised : the loop state itself is never initialized
-    // from the parameters (see #166), so running it is undefined behaviour
     PLLCarrierTrackingBlock pll;
     CHECK(pll.d_id == "pll_carrier_tracking_cc");
     CHECK(pll.get_cfg("loop_bw").get<float>() == Approx(0.01));
@@ -224,4 +222,84 @@ TEST_CASE("ndsp PLLCarrierTrackingBlock default configuration", "[dsp][pll]")
     CHECK(pll.get_cfg("freq_min").get<float>() == Approx(-1));
     CHECK(pll.get_cfg_list().size() == 3);
     CHECK_THROWS(pll.get_cfg("x"));
+}
+
+namespace
+{
+    // Runs the carrier PLL over a pure tone, returns the output
+    std::vector<complex_t> runCarrierPll(const nlohmann::json &cfg, double freq, double phase)
+    {
+        auto pll = std::make_shared<PLLCarrierTrackingBlock>();
+        if (!cfg.is_null())
+            REQUIRE(ndsp_sig_test::setAll(*pll, cfg) == Block::RES_OK);
+        auto in = ndsp_sig_test::complexTone(40000, freq, 1.0, phase);
+        auto r = ndsp_sig_test::runBlock<complex_t, complex_t>(pll, in);
+        REQUIRE(r.completed);
+        REQUIRE(r.output().size() == in.size());
+        return r.output();
+    }
+
+    // Mean phase error of the output against a carrier at 0 rad
+    double meanPhaseError(const std::vector<complex_t> &out, size_t start)
+    {
+        double err = 0;
+        for (size_t i = start; i < out.size(); i++)
+            err += std::fabs(std::arg(ndsp_sig_test::toStd(out[i])));
+        return err / (double)(out.size() - start);
+    }
+} // namespace
+
+TEST_CASE("ndsp PLLCarrierTrackingBlock locks onto a carrier with a frequency offset", "[dsp][pll]")
+{
+    // Default parameters (#166 : the loop state was never set up from them)
+    {
+        auto out = runCarrierPll(nullptr, 0.02, 1.2);
+        CHECK(std::fabs(ndsp_sig_test::estimateFreq(out, 20000, out.size())) < 1e-4);
+        CHECK(meanPhaseError(out, 20000) < 0.02);
+        for (auto &v : out)
+            REQUIRE(std::isfinite(v.real));
+    }
+
+    // Configured parameters, negative offset
+    {
+        auto out = runCarrierPll({{"loop_bw", 0.005}, {"freq_max", 0.1}, {"freq_min", -0.1}}, -0.03, -2.0);
+        CHECK(std::fabs(ndsp_sig_test::estimateFreq(out, 20000, out.size())) < 1e-4);
+        CHECK(meanPhaseError(out, 20000) < 0.02);
+    }
+}
+
+TEST_CASE("ndsp PLLCarrierTrackingBlock applies freq_max and freq_min", "[dsp][pll]")
+{
+    // Within the range, the loop locks onto the offset
+    auto out = runCarrierPll({{"loop_bw", 0.01}, {"freq_max", 0.3}, {"freq_min", -0.3}}, 0.2, 0.0);
+    CHECK(std::fabs(ndsp_sig_test::estimateFreq(out, 20000, out.size())) < 1e-4);
+
+    // With the loop frequency clipped well below the offset, the proportional
+    // path alone cannot follow it and a residual is left
+    out = runCarrierPll({{"loop_bw", 0.01}, {"freq_max", 0.01}, {"freq_min", -0.3}}, 0.2, 0.0);
+    CHECK(ndsp_sig_test::estimateFreq(out, 20000, out.size()) > 0.05);
+
+    out = runCarrierPll({{"loop_bw", 0.01}, {"freq_max", 0.3}, {"freq_min", -0.01}}, -0.2, 0.0);
+    CHECK(ndsp_sig_test::estimateFreq(out, 20000, out.size()) < -0.05);
+
+    // The other limit does not get in the way
+    out = runCarrierPll({{"loop_bw", 0.01}, {"freq_max", 0.01}, {"freq_min", -0.3}}, -0.2, 0.0);
+    CHECK(std::fabs(ndsp_sig_test::estimateFreq(out, 20000, out.size())) < 1e-4);
+}
+
+TEST_CASE("ndsp PLLCarrierTrackingBlock starts from a reset state on each run", "[dsp][pll]")
+{
+    // A second start() must not carry over the phase / frequency of the first run
+    auto pll = std::make_shared<PLLCarrierTrackingBlock>();
+    auto in = ndsp_sig_test::complexTone(5000, 0.02, 1.0, 0.0);
+    auto r1 = ndsp_sig_test::runBlock<complex_t, complex_t>(pll, in);
+    REQUIRE(r1.completed);
+    auto r2 = ndsp_sig_test::runBlock<complex_t, complex_t>(pll, in);
+    REQUIRE(r2.completed);
+    REQUIRE(r1.output().size() == r2.output().size());
+    for (size_t i = 0; i < r1.output().size(); i++)
+    {
+        REQUIRE(r1.output()[i].real == r2.output()[i].real);
+        REQUIRE(r1.output()[i].imag == r2.output()[i].imag);
+    }
 }
