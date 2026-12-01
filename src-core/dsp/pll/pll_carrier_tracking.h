@@ -15,10 +15,10 @@ namespace satdump
             float p_freq_min = -1;
 
         private:
-            float d_max_freq, d_min_freq;
-            float d_damping, d_loop_bw;
-            float d_alpha, d_beta;
-            float d_phase, d_freq;
+            float d_max_freq = 1, d_min_freq = -1;
+            float d_damping = 0, d_loop_bw = 0;
+            float d_alpha = 0, d_beta = 0;
+            float d_phase = 0, d_freq = 0;
 
         public:
             uint32_t process(complex_t *input, uint32_t nsamples, complex_t *output);
@@ -29,6 +29,12 @@ namespace satdump
 
             void init()
             {
+                d_loop_bw = p_loop_bw;
+                d_max_freq = p_freq_max;
+                d_min_freq = p_freq_min;
+
+                d_phase = 0, d_freq = 0;
+
                 d_damping = sqrtf(2.0f) / 2.0f;
 
                 float denom = (1.0 + 2.0 * d_damping * d_loop_bw + d_loop_bw * d_loop_bw);
