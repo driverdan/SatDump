@@ -37,6 +37,16 @@ namespace jpss
         const int NUM_WARM_SAMPLES = 4;
         const int NUM_WARM_SCAN_PROFILES = 4;
 
+        // The 4 receiver shelf PRTs, in the order of prtCoeffShelf (calibration packet words
+        // 140-155) and shelfTemp: K/Ka, V, W, G (OAD 474-00448-03-02, data dictionary
+        // 474-00448-02-02). The health and status packet gives their counts in words 26 (W),
+        // 27 (KKa), 28 (G) and 29 (V) (ATMS calibration data book, 3.5.2), 0-based below.
+        const int SHELF_KKA = 0;
+        const int SHELF_V = 1;
+        const int SHELF_W = 2;
+        const int SHELF_G = 3;
+        const int SHELF_PRT_HS_WORD[NUM_SHELF_TEMPS] = {26, 28, 25, 27};
+
         // The calibration packet gives the warm and cold biases per band, not per channel.
         // The 5 ATMS bands are, in frequency order: K (channel 1), Ka (2), V (3 to 15),
         // W (16) and G (17 to 22). The packet is assumed to follow this order.
