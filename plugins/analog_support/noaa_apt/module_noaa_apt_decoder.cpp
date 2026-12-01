@@ -181,8 +181,8 @@ namespace noaa_apt
                     nsamples = data_in.gcount() / sizeof(int16_t); // The last read of the file can come up short
                     data_in.peek();                                // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
                 }
-                else
-                    input_fifo->read((uint8_t *)s16_buf, buffer_size * sizeof(int16_t));
+                else if (input_fifo->read((uint8_t *)s16_buf, buffer_size * sizeof(int16_t)) < 0)
+                    break; // The input was stopped: s16_buf holds no new data
 
                 if (is_stereo)
                 {
@@ -206,10 +206,9 @@ namespace noaa_apt
             }
             delete[] s16_buf;
 
-            // No more data: the blocks pass this on once they have processed what they still
-            // hold, so the loop below reads everything up to the end of the file
-            if (input_data_type == satdump::pipeline::DATA_FILE)
-                input_stream->setEOS();
+            // No more data (end of the file, or the input was stopped): the blocks pass this on
+            // once they have processed what they still hold, so the loop below reads everything
+            input_stream->setEOS();
         };
 
         // Init blocks
@@ -235,9 +234,9 @@ namespace noaa_apt
         int image_i = 0;
         int last_line_cnt = 0;
         std::vector<uint16_t> imagebuf;
-        // From a file, data_in belongs to the feeder thread: stop once the end of the file has
+        // data_in and input_active are for the feeder thread: stop once the end of the input has
         // gone through all the blocks rather than as soon as the feeder has read it
-        while (input_data_type == satdump::pipeline::DATA_FILE ? !ctm->output_stream->isEOS() : input_active.load())
+        while (!ctm->output_stream->isEOS())
         {
             int nsamp = ctm->output_stream->read();
             if (nsamp <= 0)
