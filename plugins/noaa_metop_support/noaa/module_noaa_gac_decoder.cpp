@@ -1,4 +1,5 @@
 #include "module_noaa_gac_decoder.h"
+#include "core/exception.h"
 #include "imgui/imgui.h"
 #include "logger.h"
 #include <filesystem>
@@ -38,6 +39,8 @@ namespace noaa
         if (input_data_type == satdump::pipeline::DATA_FILE)
         {
             data_in = std::ifstream(d_input_file, std::ios::binary);
+            if (!data_in.is_open())
+                throw satdump_exception("Couldn't open input file " + d_input_file);
             data_in.peek(); // Sets EOF on an empty file, so the read loop does not run at all
         }
 

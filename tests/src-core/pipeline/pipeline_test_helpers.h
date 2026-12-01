@@ -5,6 +5,7 @@
 // from several translation units is fine.
 
 #include "core/config.h"
+#include "core/exception.h"
 #include "core/plugin.h"
 #include "helpers/file_io.h"
 #include "helpers/guards.h"
@@ -373,5 +374,34 @@ namespace pipeline_test
         }
         th.join();
         return true;
+    }
+
+    // Runs init() then process() of a module that reads the file it was given, with file
+    // input and output, bounded by runBounded(). Returns false if it did not return in time.
+    // threw tells whether it threw a satdump_exception.
+    inline bool runFileModuleBounded(std::shared_ptr<satdump::pipeline::ProcessingModule> m, bool &threw)
+    {
+        auto thrown = std::make_shared<std::atomic<bool>>(false);
+        bool returned = runBounded(
+            [m, thrown]()
+            {
+                try
+                {
+                    m->setInputType(satdump::pipeline::DATA_FILE);
+                    m->setOutputType(satdump::pipeline::DATA_FILE);
+                    m->init();
+                    m->process();
+                }
+                catch (satdump::satdump_exception_t &)
+                {
+                    *thrown = true;
+                }
+                catch (...)
+                {
+                    // Not what is checked for, and must not leave the thread
+                }
+            });
+        threw = thrown->load();
+        return returned;
     }
 } // namespace pipeline_test

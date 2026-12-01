@@ -45,12 +45,15 @@ namespace satdump
 
                 baseband_reader.set_file(p_file, p_type);
 
-                if (!std::filesystem::exists(p_file))
+                // Also covers a file that exists but can't be read. is_eof() is false for a file
+                // that is not open, so work() would never stop
+                bool is_open = baseband_reader.input_file.is_open();
+                if (!is_open)
                     logger->error("Invalid file %s", p_file.c_str());
 
                 d_filesize = baseband_reader.filesize;
                 d_progress = 0;
-                d_eof = !std::filesystem::exists(p_file);
+                d_eof = !is_open;
             }
 
             nlohmann::ordered_json get_cfg_list()

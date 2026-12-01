@@ -2,6 +2,7 @@
 #include "common/simple_deframer.h"
 #include "common/tracking/tle.h"
 #include "common/utils.h"
+#include "core/exception.h"
 #include "core/resources.h"
 #include "imgui/imgui.h"
 #include "init.h"
@@ -31,6 +32,8 @@ namespace meteor
         {
             filesize = getFilesize(d_input_file);
             std::ifstream data_in(d_input_file, std::ios::binary);
+            if (!data_in.is_open())
+                throw satdump_exception("Couldn't open input file " + d_input_file);
             data_in.peek(); // Sets EOF on an empty file, so the read loop does not run at all
 
             logger->info("Using input frames %s", d_input_file.c_str());

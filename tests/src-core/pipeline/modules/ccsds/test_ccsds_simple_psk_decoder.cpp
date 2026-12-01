@@ -341,3 +341,18 @@ TEST_CASE("CCSDSSimplePSKDecoderModule outputs nothing for an empty input file",
     auto m = runDecoder(input, tmp.file("out"), bpskParams());
     CHECK(readBytes(m->getOutput()).empty());
 }
+
+TEST_CASE("CCSDSSimplePSKDecoderModule reports an input file it cannot open", "[pipeline][modules][ccsds_simple_psk_decoder]")
+{
+    TempDir tmp("pipe_ccsds");
+    auto hard = GENERATE(false, true);
+    INFO("hard_symbols = " << hard);
+    auto params = bpskParams();
+    params["hard_symbols"] = hard;
+
+    auto m = pl::ccsds::CCSDSSimplePSKDecoderModule::getInstance(tmp.file("missing.soft"), tmp.file("out"), params);
+    bool threw = false;
+    // Used to loop forever, as eof() is never set on a stream that failed to open (#596)
+    REQUIRE(runFileModuleBounded(m, threw));
+    CHECK(threw);
+}

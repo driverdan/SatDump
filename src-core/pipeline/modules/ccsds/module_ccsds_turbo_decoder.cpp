@@ -145,6 +145,8 @@ namespace satdump
                 if (input_data_type == DATA_FILE)
                 {
                     data_in = std::ifstream(d_input_file, std::ios::binary);
+                    if (!data_in.is_open())
+                        throw satdump_exception("Couldn't open input file " + d_input_file);
                     data_in.peek(); // Sets EOF on an empty file, so the read loop does not run at all
                 }
                 data_out = std::ofstream(d_output_file_hint + ".cadu", std::ios::binary);

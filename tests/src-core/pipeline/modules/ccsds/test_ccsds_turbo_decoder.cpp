@@ -127,3 +127,13 @@ TEST_CASE("CCSDSTurboDecoderModule outputs nothing for an empty input file", "[p
     auto m = runDecoder(input, tmp.file("out"));
     CHECK(readBytes(m->getOutput()).empty());
 }
+
+TEST_CASE("CCSDSTurboDecoderModule reports an input file it cannot open", "[pipeline][modules][ccsds_turbo_decoder]")
+{
+    TempDir tmp("pipe_turbo");
+    auto m = pl::ccsds::CCSDSTurboDecoderModule::getInstance(tmp.file("missing.soft"), tmp.file("out"), turboParams());
+    bool threw = false;
+    // Used to loop forever, as eof() is never set on a stream that failed to open (#596)
+    REQUIRE(runFileModuleBounded(m, threw));
+    CHECK(threw);
+}

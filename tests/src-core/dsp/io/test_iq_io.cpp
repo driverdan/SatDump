@@ -4,6 +4,8 @@
 #include "dsp/ndsp_test_helpers.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <filesystem>
+#include <fstream>
 
 using Catch::Matchers::WithinAbs;
 using namespace satdump::ndsp;
@@ -224,6 +226,19 @@ TEST_CASE("ndsp IQSourceBlock with a missing file only sends a terminator", "[ds
 {
     ndsp_test::TempFile tf;
     auto out = runIQSource(tf.str(), "cs16", 64);
+    CHECK(out.empty());
+}
+
+// Used to read forever: the file exists, but is not open, and is_eof() is false for it (#596)
+TEST_CASE("ndsp IQSourceBlock with a file it cannot open only sends a terminator", "[dsp][io][iq_source]")
+{
+    ndsp_test::TempFile tf;
+    ndsp_test::writeBytes(tf.str(), ndsp_test::randomComplex(10, 66));
+    std::filesystem::permissions(tf.str(), std::filesystem::perms::none);
+    if (std::ifstream(tf.str()).is_open())
+        SKIP("Files without read permission can still be read here (running as root?)");
+
+    auto out = runIQSource(tf.str(), "cf32", 4);
     CHECK(out.empty());
 }
 
