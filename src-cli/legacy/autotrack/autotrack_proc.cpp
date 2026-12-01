@@ -6,10 +6,13 @@
 
 void AutoTrackApp::start_processing()
 {
-    if (is_processing)
-        return;
-
     live_pipeline_mtx.lock();
+    if (is_processing)
+    {
+        live_pipeline_mtx.unlock();
+        return;
+    }
+
     logger->trace("Start pipeline...");
     pipeline_params["samplerate"] = get_samplerate();
     pipeline_params["baseband_format"] = "cf32";
@@ -36,9 +39,9 @@ void AutoTrackApp::start_processing()
 
 void AutoTrackApp::stop_processing()
 {
+    live_pipeline_mtx.lock();
     if (is_processing)
     {
-        live_pipeline_mtx.lock();
         logger->trace("Stop pipeline...");
         is_processing = false;
         splitter->set_enabled("live", false);
@@ -79,8 +82,8 @@ void AutoTrackApp::stop_processing()
         }
 
         live_pipeline.reset();
-        live_pipeline_mtx.unlock();
     }
+    live_pipeline_mtx.unlock();
 }
 
 void AutoTrackApp::start_recording()

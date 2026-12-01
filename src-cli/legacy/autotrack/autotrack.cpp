@@ -208,13 +208,23 @@ AutoTrackApp::AutoTrackApp(nlohmann::json settings, nlohmann::json parameters, s
 
 AutoTrackApp::~AutoTrackApp()
 {
+    // Stop the scheduler first. Its AOS callback starts pipelines and VFOs, so one that runs
+    // after they are stopped below would leave a pipeline running, and main_thread_pool would
+    // then wait for its module threads for ever.
+    auto_scheduler.stop();
+
     stop_webserver();
 
-retry_vfo:
-    for (auto &vfo : vfo_list)
+    while (true)
     {
-        del_vfo(vfo.id);
-        goto retry_vfo;
+        std::string id;
+        {
+            std::lock_guard<std::mutex> lock(vfos_mtx);
+            if (vfo_list.size() == 0)
+                break;
+            id = vfo_list[0].id;
+        }
+        del_vfo(id);
     }
 
     stop_processing();

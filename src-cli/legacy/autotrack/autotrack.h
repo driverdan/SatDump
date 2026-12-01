@@ -73,6 +73,7 @@ private:
     nlohmann::json pipeline_params;
     std::string pipeline_output_dir;
 
+    // Read and written under live_pipeline_mtx
     bool is_processing = false;
     void start_processing();
     void stop_processing();

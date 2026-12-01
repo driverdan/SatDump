@@ -240,6 +240,44 @@ TEST_CASE("AutoTrackScheduler keeps running once no pass is left after a LOS", "
         CHECK(c.pass.norad == GEO_NORAD);
 }
 
+// Owners whose callbacks use their own members stop the scheduler first in their destructors
+// (#97): stop() must wait for a callback that is running, and no callback may run after it.
+TEST_CASE("AutoTrackScheduler stop() waits for a running callback", "[common][tracking][scheduler]")
+{
+    SchedulerEnv env;
+    satdump::AutoTrackScheduler scheduler;
+    env.setup(scheduler, false);
+    scheduler.setQTH(env.visible_lon, 0, 0);
+
+    // Stopping a scheduler that was never started does nothing
+    scheduler.stop();
+
+    std::atomic<bool> entered{false}, done{false};
+    scheduler.aos_callback = [&](satdump::AutoTrackCfg, satdump::SatellitePass p, satdump::TrackedObject)
+    {
+        entered = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        env.record("aos", p);
+        done = true;
+    };
+
+    // A pass from 13 hours ago to 1 hour ago: the scheduler thread starts it, then ends it
+    scheduler.setEngaged(true, satdump::getTime() - 13 * 3600);
+    REQUIRE(scheduler.getEngaged());
+
+    scheduler.start();
+    REQUIRE(test_helpers::waitUntil([&] { return entered.load(); }));
+    scheduler.stop();
+    CHECK(done);
+
+    size_t calls = env.recorded().size();
+    std::this_thread::sleep_for(std::chrono::milliseconds(350));
+    CHECK(env.recorded().size() == calls);
+
+    // A second stop(), and the one of the destructor, do nothing
+    scheduler.stop();
+}
+
 // The geostationary pass spans the whole 12 hours window, so its block runs to the right edge of
 // the image, and the last block ends on the last row. The bottom separator of the last block and
 // the right edge of the selected pass outline used to be drawn one pixel outside the image. The

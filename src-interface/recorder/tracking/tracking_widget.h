@@ -79,6 +79,9 @@ namespace satdump
         TrackingWidget(nlohmann::json cli_set = {});
         ~TrackingWidget();
 
+        // Stops the scheduler, so that aos_callback and los_callback are no longer called
+        void stopScheduler() { auto_scheduler.stop(); }
+
         void render();
         void renderConfig();
         void renderSatfinder();
