@@ -89,14 +89,19 @@ namespace sstv
         nlohmann::json sstv_cfg = sstv_modes[d_sstv_mode];
 
         double sstv_samplerate = sstv_cfg["samplerate"]; // TODO resample!
-        double freq_sync = getValueOrDefault(sstv_cfg["sync_freq"], 1200);
-        double freq_img_black = getValueOrDefault(sstv_cfg["freq_img_black"], 1488); // 1500); should be 1500?
-        double freq_img_white = getValueOrDefault(sstv_cfg["freq_img_white"], 2300);
+        double freq_sync = getValueOrDefault(sstv_cfg["sync_freq"], 1200.0);
+        double freq_img_black = getValueOrDefault(sstv_cfg["freq_img_black"], 1488.0); // 1500); should be 1500?
+        double freq_img_white = getValueOrDefault(sstv_cfg["freq_img_white"], 2300.0);
 
         bpf.set_cfg("taps", dsp::firdes::band_pass(1, sstv_samplerate, freq_sync, freq_img_white, 500, dsp::fft::window::WIN_KAISER));
 
         hilb.set_cfg("ntaps", 651);
 
+        // The line-sync block must demodulate with the same settings the band-pass filter uses
+        lsync.set_cfg("samplerate", sstv_samplerate);
+        lsync.set_cfg("sync_freq", freq_sync);
+        lsync.set_cfg("pixelmin_freq", freq_img_black);
+        lsync.set_cfg("pixelmax_freq", freq_img_white);
         lsync.set_cfg("sync_time", sstv_cfg["sync_time"]);
         lsync.set_cfg("line_time", sstv_cfg["line_time"]);
 
