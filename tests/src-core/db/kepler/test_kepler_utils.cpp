@@ -2,9 +2,12 @@
 #include "db/kepler/kepler_handler.h"
 #include "helpers/http_server.h"
 #include "helpers/satdump_guards.h"
+#include "libs/predict/predict.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <algorithm>
+#include <cstring>
 #include <string>
 
 // tryFetchOMMFileFromURL and tryFetchSingleOMMwithNorad are only tested
@@ -211,6 +214,32 @@ TEST_CASE("keplerToTle clamps catalog numbers above 99999 in the lines", "[db][k
     CHECK(tle.norad == 270000);
     CHECK(tle.line1.substr(2, 5) == "99999");
     CHECK(tle.line2.substr(2, 5) == "99999");
+}
+
+TEST_CASE("keplerToTle pads short designators with spaces so the TLE still parses", "[db][kepler_utils]")
+{
+    // Designators that are not 9 characters ("1998-067A") used to be padded with NUL bytes, which
+    // cut line 1 short of the 68 columns predict_parse_tle requires
+    auto des = GENERATE(as<std::string>{}, "", "98067A", "1998-67", "98067ABCDE");
+    INFO("designator '" << des << "'");
+    auto k = issKepler();
+    k.designator = des;
+    auto tle = satdump::keplerToTle(k);
+    CHECK(std::strlen(tle.line1.c_str()) == tle.line1.size());
+    CHECK(tle.line1.size() == 69);
+    CHECK(tle.line1.substr(9, 8) == (des + "        ").substr(0, 8));
+
+    predict_orbital_elements_t *e = predict_parse_tle(tle.line1.c_str(), tle.line2.c_str());
+    REQUIRE(e != nullptr);
+    CHECK(e->satellite_number == 25544);
+    CHECK_THAT(e->inclination, WithinAbs(51.6416, 2e-4));
+    predict_destroy_orbital_elements(e);
+
+    auto r = roundTrip(k);
+    std::string trimmed = des.substr(0, 8);
+    trimmed.erase(std::remove(trimmed.begin(), trimmed.end(), ' '), trimmed.end());
+    CHECK(r.designator == trimmed);
+    CHECK(r.satellite_number == 25544);
 }
 
 TEST_CASE("keplerToTle and tleToKepler round-trip approximately", "[db][kepler_utils]")

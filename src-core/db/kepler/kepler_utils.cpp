@@ -105,7 +105,7 @@ namespace satdump
             des[5] = ori[8];
         }
         else
-            des.resize(8);
+            des.resize(8, ' '); // Pad with spaces: NUL padding would cut the line short
 
         tle.line1 = "1 " +                                              // Line Number
                     strL(tle_id, 5) +                                   // Satellite Number

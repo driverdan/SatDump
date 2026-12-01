@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <cmath>
+#include <stdexcept>
 
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
@@ -112,6 +113,15 @@ TEST_CASE("predict_parse_tle NUL-terminates an 8 character designator", "[common
     REQUIRE(e != nullptr);
     CHECK(std::string(e->designator) == "98067ABC");
     predict_destroy_orbital_elements(e);
+}
+
+TEST_CASE("SatelliteTracker throws on a malformed TLE", "[common][tracking][tracking]")
+{
+    // Previously the tracker kept a NULL orbit and then dereferenced the (missing) ephemeris interpolators
+    satdump::TLE bad = ISS_TLE;
+    bad.line1 = bad.line1.substr(0, 40);
+    CHECK_THROWS_AS(satdump::SatelliteTracker(bad), std::runtime_error);
+    CHECK_NOTHROW(satdump::SatelliteTracker(ISS_TLE));
 }
 
 TEST_CASE("SatelliteTracker ISS altitude and speed are consistent with its orbit", "[common][tracking][tracking]")
