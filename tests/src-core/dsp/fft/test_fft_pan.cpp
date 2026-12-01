@@ -154,7 +154,7 @@ TEST_CASE("ndsp FFTHelper owns its plan and buffers", "[dsp][fft]")
     STATIC_REQUIRE_FALSE(std::is_copy_assignable_v<FFTHelper<complex_t>>);
 
     // The plan must be released with fftwf_destroy_plan, not fftwf_free (#170).
-    // Create and destroy helpers of several sizes; run under ASan to catch an invalid free.
+    // Create and destroy helpers of several sizes; run under LeakSanitizer to catch a plan that is not destroyed.
     for (int round = 0; round < 50; round++)
     {
         for (int n : {16, 64, 1024})
