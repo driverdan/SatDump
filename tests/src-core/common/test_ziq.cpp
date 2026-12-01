@@ -1,6 +1,8 @@
 #include "common/ziq.h"
 #include "helpers/temp_files.h"
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -56,7 +58,7 @@ TEST_CASE("ziq::ziq_writer writes a header getCfgFromFile can read", "[common][z
     {
         std::ofstream stream(f.path, std::ios::binary);
         ziq::ziq_cfg cfg;
-        cfg.is_compressed = true; // The uncompressed writer path is not safe to construct, see #120
+        cfg.is_compressed = true;
         cfg.bits_per_sample = 8;
         cfg.samplerate = 2400000;
         cfg.annotation = "hello";
@@ -70,6 +72,48 @@ TEST_CASE("ziq::ziq_writer writes a header getCfgFromFile can read", "[common][z
     CHECK(cfg.samplerate == 2400000);
     CHECK(cfg.annotation == "hello");
     CHECK(std::filesystem::file_size(f.path) >= 4 + 1 + 1 + 8 + 8 + 5);
+}
+
+// The uncompressed writer and reader used to size their 8 and 16-bit sample buffers from an
+// uninitialised max_buffer_size and free a zstd context that was never created (#120).
+TEST_CASE("ziq::ziq_writer and ziq_reader round-trip uncompressed samples", "[common][ziq]")
+{
+    const int bits = GENERATE(8, 16, 32);
+    CAPTURE(bits);
+
+    TempFile f("uncompressed.ziq");
+    const int n = 4096;
+    std::vector<complex_t> input(n);
+    for (int i = 0; i < n; i++)
+        input[i] = complex_t(((i * 37) % 255 - 127) / 127.0f, ((i * 91) % 255 - 127) / 127.0f);
+
+    {
+        std::ofstream stream(f.path, std::ios::binary);
+        ziq::ziq_cfg cfg;
+        cfg.is_compressed = false;
+        cfg.bits_per_sample = bits;
+        cfg.samplerate = 1000000;
+        cfg.annotation = "uncompressed";
+        ziq::ziq_writer writer(cfg, stream);
+        CHECK(writer.write(input.data(), n) == n * 2 * (bits / 8));
+    }
+
+    CHECK(std::filesystem::file_size(f.path) == 4 + 1 + 1 + 8 + 8 + 12 + (uint64_t)n * 2 * (bits / 8));
+
+    std::vector<complex_t> output(n, complex_t(9, 9));
+    {
+        std::ifstream stream(f.path, std::ios::binary);
+        ziq::ziq_reader reader(stream);
+        REQUIRE(reader.read(output.data(), n) == 0);
+    }
+
+    // 8 and 16-bit samples are quantized, 32-bit ones are stored as is
+    const float tolerance = bits == 8 ? 1.0f / 127 : bits == 16 ? 1.0f / 32767 : 0.0f;
+    int mismatches = 0;
+    for (int i = 0; i < n; i++)
+        if (std::fabs(output[i].real - input[i].real) > tolerance || std::fabs(output[i].imag - input[i].imag) > tolerance)
+            mismatches++;
+    CHECK(mismatches == 0);
 }
 
 // Bug: ziq.cpp - the compressed writer only ever calls ZSTD_compressStream2 with
