@@ -202,6 +202,13 @@ namespace satdump
         ~AutoTrackScheduler();
 
         void start();
+        // Stops the backend thread and waits for it, so that no callback runs once it returns.
+        // An owner whose callbacks use its own members must call it first in its destructor.
+        // Called from a callback (the backend thread itself), it only asks the thread to stop and
+        // returns without waiting: the running callback is still in progress. The owner must not
+        // be destroyed from inside a callback either, as the thread would still be joinable and
+        // destroying it then ends the program (std::terminate).
+        void stop();
         void setQTH(double qth_lon, double qth_lat, double qth_alt);
         void setEngaged(bool v, double curr_time);
         bool getEngaged();

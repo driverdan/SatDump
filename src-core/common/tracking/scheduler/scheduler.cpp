@@ -34,15 +34,7 @@ namespace satdump
             });
     }
 
-    AutoTrackScheduler::~AutoTrackScheduler()
-    {
-        if (backend_should_run)
-        {
-            backend_should_run = false;
-            if (backend_thread.joinable())
-                backend_thread.join();
-        }
-    }
+    AutoTrackScheduler::~AutoTrackScheduler() { stop(); }
 
     void AutoTrackScheduler::processAutotrack(double curr_time)
     {
@@ -258,6 +250,13 @@ namespace satdump
     {
         backend_should_run = true;
         backend_thread = std::thread(&AutoTrackScheduler::backend_run, this);
+    }
+
+    void AutoTrackScheduler::stop()
+    {
+        backend_should_run = false;
+        if (backend_thread.joinable() && backend_thread.get_id() != std::this_thread::get_id())
+            backend_thread.join();
     }
 
     void AutoTrackScheduler::backend_run()

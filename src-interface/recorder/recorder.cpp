@@ -224,6 +224,11 @@ namespace satdump
 
     RecorderApplication::~RecorderApplication()
     {
+        // The tracking callbacks start pipelines and VFOs. Stop the scheduler before they are
+        // stopped below, or a pass starting now would leave a pipeline running.
+        if (tracking_widget != nullptr)
+            tracking_widget->stopScheduler();
+
         save_settings();
 
     retry_vfo:

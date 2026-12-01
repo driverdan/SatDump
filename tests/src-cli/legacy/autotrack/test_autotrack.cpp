@@ -551,4 +551,36 @@ TEST_CASE("AutoTrackApp stops a live pipeline whose module failed", "[cli][legac
     CHECK(env.log.contains(stop_error, slog::LOG_ERROR));
     CHECK(pipeline_test::callsOf("process").empty());
 }
+
+// The scheduler thread logs the AOS just before it calls the AOS callback, which starts the
+// pipeline or the VFO. The destructor used to stop the pipelines and VFOs while that callback
+// could still be running: the pipeline it then started was never stopped, and the destructor
+// hung for good in the destructor of the thread pool its modules run in (#97). It now stops the
+// scheduler first, so the pass is either started and then stopped, or not started at all.
+TEST_CASE("AutoTrackApp can be destroyed while a pass is being started", "[cli][legacy][autotrack]")
+{
+    bool multi_mode = false;
+    SECTION("single pipeline") {}
+    SECTION("multi mode, one VFO per downlink") { multi_mode = true; }
+
+    for (int i = 0; i < 5; i++)
+    {
+        FailingLiveEnv env;
+        nlohmann::json settings = env.settings();
+        if (multi_mode)
+            settings["tracking"]["autotrack_cfg"] = {{"multi_mode", true}};
+        std::filesystem::create_directories(env.out);
+
+        {
+            AutoTrackApp app(settings, settings["parameters"], env.out);
+            bool aos = test_helpers::waitUntil([&]() { return env.log.contains("AOS!!!!!!!!!!!!!! " + std::to_string(NORAD_GEO)); });
+            INFO(env.log.dump());
+            REQUIRE(aos);
+        }
+
+        // Whatever the callback started was stopped: no module thread is left running
+        INFO(env.log.dump());
+        CHECK(pipeline_test::callsOf("process").empty());
+    }
+}
 #endif
