@@ -6,6 +6,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <type_traits>
 
 using Catch::Approx;
 using namespace satdump::ndsp;
@@ -143,5 +144,27 @@ TEST_CASE("ndsp FFTHelper forward and backward transforms", "[dsp][fft]")
         auto expected = std::polar((double)N, 2 * M_PI * 5 * i / N);
         CHECK(bwd.fft_out[i].real == Approx(expected.real()).margin(1e-2));
         CHECK(bwd.fft_out[i].imag == Approx(expected.imag()).margin(1e-2));
+    }
+}
+
+TEST_CASE("ndsp FFTHelper owns its plan and buffers", "[dsp][fft]")
+{
+    // The helper frees its plan and buffers in the destructor, so a copy would free them twice
+    STATIC_REQUIRE_FALSE(std::is_copy_constructible_v<FFTHelper<complex_t>>);
+    STATIC_REQUIRE_FALSE(std::is_copy_assignable_v<FFTHelper<complex_t>>);
+
+    // The plan must be released with fftwf_destroy_plan, not fftwf_free (#170).
+    // Create and destroy helpers of several sizes; run under ASan to catch an invalid free.
+    for (int round = 0; round < 50; round++)
+    {
+        for (int n : {16, 64, 1024})
+        {
+            FFTHelper<complex_t> h(n, round % 2 == 0);
+            CHECK(h.size == n);
+            for (int i = 0; i < n; i++)
+                h.fft_in[i] = complex_t(i == 0 ? 1.0f : 0.0f, 0.0f);
+            h.execute();
+            CHECK(h.fft_out[n - 1].real == Approx(1.0f));
+        }
     }
 }

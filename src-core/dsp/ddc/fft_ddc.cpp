@@ -1,7 +1,7 @@
 #include "fft_ddc.h"
 #include "common/dsp/buffer.h"
 #include "dsp/block_helpers.h"
-#include "dsp/ddc/fft_helper.h"
+#include "dsp/fft/fft_helper.h"
 #include <complex.h>
 #include <fftw3.h>
 #include <memory>
@@ -23,7 +23,7 @@ namespace satdump
 
             printf("TAPS %d FFT %d SAMP %d\n", d_ntaps, d_fftsize, d_nsamples);
 
-            fft_fwd = std::make_shared<FFTHelper>(d_fftsize, true);
+            fft_fwd = std::make_shared<FFTHelper<complex_t>>(d_fftsize, true);
 
             // Init buffer
             buffer.resize(8192);
