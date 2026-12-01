@@ -4,7 +4,7 @@
 #include "dsp/block.h"
 #include "dsp/block_helpers.h"
 #include "dsp/ddc/calc_filt.h"
-#include "dsp/ddc/fft_helper.h"
+#include "dsp/fft/fft_helper.h"
 #include <fftw3.h>
 #include <volk/volk_alloc.hh>
 
@@ -31,7 +31,7 @@ namespace satdump
             int d_fftsize = 0;
             int d_nsamples = 0;
 
-            std::shared_ptr<FFTHelper> fft_fwd;
+            std::shared_ptr<FFTHelper<complex_t>> fft_fwd;
 
         public:
             struct IOInfo
@@ -58,7 +58,7 @@ namespace satdump
                 complex_t phase = 0, phase_delta = 0;
 
             public:
-                std::shared_ptr<FFTHelper> fft_inv;
+                std::shared_ptr<FFTHelper<complex_t>> fft_inv;
 
                 volk::vector<complex_t> tail;
                 volk::vector<complex_t> ffttaps_buffer;
@@ -70,7 +70,7 @@ namespace satdump
 
                     // Init FFT
                     if (!fft_inv || fft_inv->size != tthis->d_fftsize)
-                        fft_inv = std::make_shared<FFTHelper>(tthis->d_fftsize, false);
+                        fft_inv = std::make_shared<FFTHelper<complex_t>>(tthis->d_fftsize, false);
 
                     // Generate taps
                     double freq_off = frequency - tthis->frequency;
