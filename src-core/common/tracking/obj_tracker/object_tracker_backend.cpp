@@ -78,6 +78,8 @@ namespace satdump
                     auto &tle = reg[current_satellite_id];
 
                     satellite_object = predict_parse_tle(tle.line1.c_str(), tle.line2.c_str());
+                    if (satellite_object == nullptr)
+                        logger->error("Invalid TLE for NORAD #%d, can't track it!", tle.norad);
                     updateNextPass(current_time);
                 }
 
@@ -181,6 +183,12 @@ namespace satdump
         }
         else if (tracking_mode == TRACKING_SATELLITE)
         {
+            if (satellite_object == nullptr)
+            {
+                upcoming_passes_mtx.unlock();
+                return;
+            }
+
             if (predict_is_geosynchronous(satellite_object))
             {
                 next_aos_time = 0;

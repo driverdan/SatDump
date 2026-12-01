@@ -149,6 +149,25 @@ TEST_CASE("tleToKepler parses the ISS reference TLE", "[db][kepler_utils]")
     checkIss(k);
 }
 
+TEST_CASE("tleToKepler fails on a malformed TLE", "[db][kepler_utils]")
+{
+    satdump::TLE tle;
+    tle.name = "BROKEN";
+    satdump::KeplerData k;
+
+    tle.line1 = "1 25544U";
+    tle.line2 = ISS_L2;
+    CHECK_FALSE(satdump::tleToKepler(tle, k));
+
+    tle.line1 = ISS_L1;
+    tle.line2 = "";
+    CHECK_FALSE(satdump::tleToKepler(tle, k));
+
+    tle.line1 = ISS_L2;
+    tle.line2 = ISS_L1;
+    CHECK_FALSE(satdump::tleToKepler(tle, k));
+}
+
 // Bug: tleToKepler (kepler_utils.cpp:196) always maps the two digit epoch year to 20YY. The TLE
 // convention is 57-99 -> 19YY, 00-56 -> 20YY, so pre-2000 element sets land a century late.
 TEST_CASE("tleToKepler maps epoch years 57-99 to the 1900s", "[db][kepler_utils][!shouldfail]")

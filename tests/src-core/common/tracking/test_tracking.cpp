@@ -43,6 +43,77 @@ TEST_CASE("predict_parse_tle decodes every field of the ISS reference TLE", "[co
     predict_destroy_orbital_elements(e);
 }
 
+TEST_CASE("predict_parse_tle accepts a TLE without the checksum column", "[common][tracking][tracking]")
+{
+    // Only columns 1-68 are read; the checksum in column 69 is optional
+    std::string l1 = ISS_TLE.line1.substr(0, 68), l2 = ISS_TLE.line2.substr(0, 68);
+    predict_orbital_elements_t *e = predict_parse_tle(l1.c_str(), l2.c_str());
+    REQUIRE(e != nullptr);
+    CHECK(e->element_number == 292);
+    CHECK(e->revolutions_at_epoch == 56353);
+    predict_destroy_orbital_elements(e);
+}
+
+TEST_CASE("predict_parse_tle rejects malformed lines", "[common][tracking][tracking]")
+{
+    const std::string &l1 = ISS_TLE.line1, &l2 = ISS_TLE.line2;
+
+    SECTION("NULL lines")
+    {
+        CHECK(predict_parse_tle(nullptr, l2.c_str()) == nullptr);
+        CHECK(predict_parse_tle(l1.c_str(), nullptr) == nullptr);
+    }
+
+    SECTION("Empty lines")
+    {
+        CHECK(predict_parse_tle("", l2.c_str()) == nullptr);
+        CHECK(predict_parse_tle(l1.c_str(), "") == nullptr);
+        CHECK(predict_parse_tle("", "") == nullptr);
+    }
+
+    SECTION("Truncated lines")
+    {
+        // Line 1 is read up to column 68, and its exponent digits sit in columns 52 and 61
+        for (size_t len : {10, 50, 55, 61, 67})
+        {
+            INFO("length " << len);
+            std::string s1 = l1.substr(0, len), s2 = l2.substr(0, len);
+            CHECK(predict_parse_tle(s1.c_str(), l2.c_str()) == nullptr);
+            CHECK(predict_parse_tle(l1.c_str(), s2.c_str()) == nullptr);
+        }
+    }
+
+    SECTION("Wrong or swapped line numbers")
+    {
+        CHECK(predict_parse_tle(l2.c_str(), l1.c_str()) == nullptr);
+        std::string bad1 = l1, bad2 = l2;
+        bad1[0] = 'X';
+        bad2[0] = '1';
+        CHECK(predict_parse_tle(bad1.c_str(), l2.c_str()) == nullptr);
+        CHECK(predict_parse_tle(l1.c_str(), bad2.c_str()) == nullptr);
+    }
+
+    SECTION("Non-digit exponents")
+    {
+        std::string bad_nddot = l1, bad_bstar = l1;
+        bad_nddot[51] = ' ';
+        bad_bstar[60] = 'x';
+        CHECK(predict_parse_tle(bad_nddot.c_str(), l2.c_str()) == nullptr);
+        CHECK(predict_parse_tle(bad_bstar.c_str(), l2.c_str()) == nullptr);
+    }
+}
+
+TEST_CASE("predict_parse_tle NUL-terminates an 8 character designator", "[common][tracking][tracking]")
+{
+    // Columns 10-17 fully used: strncpy copies 8 bytes without a terminator
+    std::string l1 = ISS_TLE.line1;
+    l1.replace(9, 8, "98067ABC");
+    predict_orbital_elements_t *e = predict_parse_tle(l1.c_str(), ISS_TLE.line2.c_str());
+    REQUIRE(e != nullptr);
+    CHECK(std::string(e->designator) == "98067ABC");
+    predict_destroy_orbital_elements(e);
+}
+
 TEST_CASE("SatelliteTracker ISS altitude and speed are consistent with its orbit", "[common][tracking][tracking]")
 {
     // n = 15.72125391 rev/day gives a = (mu / n^2)^(1/3) ~ 6732.6 km and e = 0.00067, so the radius is

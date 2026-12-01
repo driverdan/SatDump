@@ -18,8 +18,34 @@ bool predict_decayed(const predict_orbital_elements_t *orbital_elements, predict
 // length of buffer used for extracting subsets of TLE strings for parsing
 #define SUBSTRING_BUFFER_LENGTH 50
 
+// Last column read from either TLE line (element number and revolution number end at column 68,
+// 1-based). The checksum in column 69 is not used.
+#define TLE_MIN_LINE_LENGTH 68
+
+static bool tle_lines_valid(const char *tle_line_1, const char *tle_line_2)
+{
+    if (tle_line_1 == NULL || tle_line_2 == NULL)
+        return false;
+
+    if (strlen(tle_line_1) < TLE_MIN_LINE_LENGTH || strlen(tle_line_2) < TLE_MIN_LINE_LENGTH)
+        return false;
+
+    // Line numbers
+    if (tle_line_1[0] != '1' || tle_line_2[0] != '2')
+        return false;
+
+    // Exponents of the second derivative of the mean motion and of the BSTAR drag term
+    if (tle_line_1[51] < '0' || tle_line_1[51] > '9' || tle_line_1[60] < '0' || tle_line_1[60] > '9')
+        return false;
+
+    return true;
+}
+
 predict_orbital_elements_t *predict_parse_tle(const char *tle_line_1, const char *tle_line_2)
 {
+    if (!tle_lines_valid(tle_line_1, tle_line_2))
+        return NULL;
+
     double tempnum;
     predict_orbital_elements_t *m = (predict_orbital_elements_t *)malloc(sizeof(predict_orbital_elements_t));
     if (m == NULL)
@@ -30,6 +56,7 @@ predict_orbital_elements_t *predict_parse_tle(const char *tle_line_1, const char
     m->element_number = atol(SubString(tle_line_1, SUBSTRING_BUFFER_LENGTH, substring_buffer, 64, 67));
     m->epoch_year = atoi(SubString(tle_line_1, SUBSTRING_BUFFER_LENGTH, substring_buffer, 18, 19));
     strncpy(m->designator, SubString(tle_line_1, SUBSTRING_BUFFER_LENGTH, substring_buffer, 9, 16), 8);
+    m->designator[8] = 0;
     m->epoch_day = atof(SubString(tle_line_1, SUBSTRING_BUFFER_LENGTH, substring_buffer, 20, 31));
     m->inclination = atof(SubString(tle_line_2, SUBSTRING_BUFFER_LENGTH, substring_buffer, 8, 15));
     m->right_ascension = atof(SubString(tle_line_2, SUBSTRING_BUFFER_LENGTH, substring_buffer, 17, 24));
