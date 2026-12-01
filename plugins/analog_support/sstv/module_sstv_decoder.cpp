@@ -128,8 +128,8 @@ namespace sstv
                     nsamples = data_in.gcount() / sizeof(int16_t); // The last read of the file can come up short
                     data_in.peek();                                // Sets EOF right after the last byte, so the loop stops instead of processing this buffer again
                 }
-                else
-                    input_fifo->read((uint8_t *)s16_buf, buffer_size * sizeof(int16_t));
+                else if (input_fifo->read((uint8_t *)s16_buf, buffer_size * sizeof(int16_t)) < 0)
+                    break; // The input was stopped: s16_buf holds no new data
 
                 auto nblk = io_in.fifo->newBufferSamples(buffer_size, sizeof(float));
 
