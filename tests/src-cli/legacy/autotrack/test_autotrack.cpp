@@ -551,6 +551,7 @@ TEST_CASE("AutoTrackApp stops a live pipeline whose module failed", "[cli][legac
     CHECK(env.log.contains(stop_error, slog::LOG_ERROR));
     CHECK(pipeline_test::callsOf("process").empty());
 }
+
 // The scheduler thread logs the AOS just before it calls the AOS callback, which starts the
 // pipeline or the VFO. The destructor used to stop the pipelines and VFOs while that callback
 // could still be running: the pipeline it then started was never stopped, and the destructor
