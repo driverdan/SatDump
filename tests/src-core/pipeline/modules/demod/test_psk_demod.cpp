@@ -414,3 +414,13 @@ TEST_CASE("PSKDemodModule demodulates a baseband file to its end", "[pipeline][m
         CHECK(std::abs(res.offset) < 100);
     }
 }
+
+TEST_CASE("PSKDemodModule reports a baseband file it cannot open", "[pipeline][modules][demod][psk_demod]")
+{
+    DemodEnv env;
+    auto m = pl::demod::PSKDemodModule::getInstance(env.tmp.file("missing.cf32"), env.tmp.file("out"), hritParams(2.4e6));
+    bool threw = false;
+    // Used to run forever: the file source's is_eof() is false for a file that is not open (#596)
+    REQUIRE(runFileModuleBounded(m, threw));
+    CHECK(threw);
+}

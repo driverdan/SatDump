@@ -1,6 +1,7 @@
 #include "module_noaa_apt_decoder.h"
 #include "common/tracking/tle.h"
 #include "common/utils.h"
+#include "core/exception.h"
 #include "image/io.h"
 #include "image/processing.h"
 #include "imgui/imgui.h"
@@ -133,6 +134,8 @@ namespace noaa_apt
             }
 
             data_in = std::ifstream(d_input_file, std::ios::binary);
+            if (!data_in.is_open())
+                throw satdump_exception("Couldn't open input file " + d_input_file);
             data_in.peek(); // Sets EOF on an empty file, so the read loop does not run at all
         }
         else

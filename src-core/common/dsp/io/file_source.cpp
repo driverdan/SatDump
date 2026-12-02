@@ -1,4 +1,5 @@
 #include "file_source.h"
+#include "core/exception.h"
 #include <volk/volk.h>
 
 namespace dsp
@@ -9,6 +10,9 @@ namespace dsp
                                                                                                            d_iq_swap(iq_swap)
     {
         baseband_reader.set_file(file, type);
+        // is_eof() is false for a file that is not open, so the block would never stop
+        if (!baseband_reader.input_file.is_open())
+            throw satdump_exception("Couldn't open input file " + file);
 
         d_filesize = baseband_reader.filesize;
         d_progress = 0;

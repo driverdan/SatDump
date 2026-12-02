@@ -1,4 +1,5 @@
 #include "filestream_to_filestream.h"
+#include "core/exception.h"
 #include "logger.h"
 #include "pipeline/module.h"
 
@@ -20,6 +21,8 @@ namespace satdump
                 if (input_data_type == DATA_FILE)
                 {
                     data_in = std::ifstream(d_input_file, std::ios::binary);
+                    if (!data_in.is_open())
+                        throw satdump_exception("Couldn't open input file " + d_input_file);
                     data_in.peek(); // Sets EOF on an empty file, so should_run() is false from the start
                     logger->info("Using input file %s", d_input_file.c_str());
                 }

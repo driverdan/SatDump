@@ -114,6 +114,17 @@ TEST_CASE("FileStreamToFileStreamModule::init opens <hint><ext> as the output fi
     CHECK(readFile(tmp.file("result.xor")) == xorString("ABCDEFGH12345678"));
 }
 
+TEST_CASE("FileStreamToFileStreamModule reports an input file it cannot open", "[pipeline][modules][filestream_to_filestream]")
+{
+    TempDir tmp("pipe_fsfs");
+    auto m = std::make_shared<XorModule>(tmp.file("missing.raw"), tmp.file("result"), nlohmann::json::object());
+    bool threw = false;
+    // Used to loop forever, as eof() is never set on a stream that failed to open (#596)
+    REQUIRE(runFileModuleBounded(m, threw));
+    CHECK(threw);
+    CHECK(m->chunks == 0);
+}
+
 TEST_CASE("FileStreamToFileStreamModule without output does not create a file", "[pipeline][modules][filestream_to_filestream]")
 {
     TempDir tmp("pipe_fsfs");

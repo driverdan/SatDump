@@ -5,6 +5,7 @@
 #include "common/ccsds/ccsds_time.h"
 #include "common/tracking/tle.h"
 #include "common/utils.h"
+#include "core/exception.h"
 #include "core/resources.h"
 #include "imgui/imgui.h"
 #include "init.h"
@@ -108,6 +109,8 @@ namespace meteor
         {
             filesize = getFilesize(d_input_file);
             std::ifstream data_in(d_input_file, std::ios::binary);
+            if (!data_in.is_open())
+                throw satdump_exception("Couldn't open input file " + d_input_file);
             data_in.peek(); // Sets EOF on an empty file, so the read loop does not run at all
 
             std::string directory = d_output_file_hint.substr(0, d_output_file_hint.rfind('/')) + "/MSU-MR";
