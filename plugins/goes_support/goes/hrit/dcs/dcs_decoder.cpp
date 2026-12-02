@@ -123,10 +123,15 @@ namespace goes
 
         void GOESLRITDataDecoderModule::downloadDCPs()
         {
+            const std::string pdt_path = satdump::user_path + "/PDTS_COMPRESSED.txt";
+            const std::string hads_path = satdump::user_path + "/all_dcp_defs.txt";
             bool update_success = true;
             bool this_success = false;
             std::string file_data;
 
+            // The downloads are saved next to the files in use, which they only replace once DCPs
+            // could be read from them: files that pass the checks below but from which no DCP can
+            // be read must not be loaded at the next start, nor delay the next update (#635)
             logger->info("Updating PDTs and HADS data for DCS processing...");
             std::vector<std::string> pdt_urls = satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["pdt_urls"];
             for (std::string& pdt_url : pdt_urls)
@@ -140,7 +145,7 @@ namespace goes
                         continue;
                     }
 
-                    std::ofstream save_pdts(satdump::user_path + "/PDTS_COMPRESSED.txt");
+                    std::ofstream save_pdts(pdt_path + ".new", std::ios::binary);
                     save_pdts << file_data;
                     save_pdts.close();
                     this_success = true;
@@ -167,7 +172,7 @@ namespace goes
                         continue;
                     }
 
-                    std::ofstream save_hads(satdump::user_path + "/all_dcp_defs.txt");
+                    std::ofstream save_hads(hads_path + ".new", std::ios::binary);
                     save_hads << file_data;
                     save_hads.close();
                     this_success = true;
@@ -181,22 +186,33 @@ namespace goes
                 update_success = false;
             }
 
+            // The new list is read in full before it replaces the one in use, which is never
+            // emptied or changed: the decoder may be reading its DCPs meanwhile (#635)
+            DCPList new_dcps;
             if (update_success)
             {
+                new_dcps = readDCPs(pdt_path + ".new", hads_path + ".new");
+                if (new_dcps.empty())
+                    logger->warn("No DCP could be read from the updated PDTs and HADS data, keeping the current ones");
+            }
+
+            if (!new_dcps.empty())
+            {
+                std::filesystem::rename(pdt_path + ".new", pdt_path);
+                std::filesystem::rename(hads_path + ".new", hads_path);
+
                 satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["last_pdt_update"] = time(NULL);
                 satdump::satdump_cfg.saveUser();
 
-                // The new list is read in full before it replaces the one in use, which is never
-                // emptied or changed: the decoder may be reading its DCPs meanwhile (#635)
-                DCPList new_dcps = readDCPs();
-                if (new_dcps.empty())
-                    logger->warn("No DCP could be read from the updated PDTs and HADS data, keeping the current ones");
-                else
-                {
-                    // The old list is freed once dcp_mtx is released
-                    std::lock_guard<std::mutex> lock(dcp_mtx);
-                    dcp_list.swap(new_dcps);
-                }
+                // The old list is freed once dcp_mtx is released
+                std::lock_guard<std::mutex> lock(dcp_mtx);
+                dcp_list.swap(new_dcps);
+            }
+            else
+            {
+                std::error_code ec;
+                std::filesystem::remove(pdt_path + ".new", ec);
+                std::filesystem::remove(hads_path + ".new", ec);
             }
         }
 
@@ -254,24 +270,24 @@ namespace goes
             }
 
             // Read without holding dcp_mtx, which the decoder takes for each DCS message
-            DCPList new_dcps = readDCPs();
+            DCPList new_dcps = readDCPs(satdump::user_path + "/PDTS_COMPRESSED.txt", satdump::user_path + "/all_dcp_defs.txt");
 
             std::lock_guard<std::mutex> lock(dcp_mtx);
             if (dcp_list.empty())
                 dcp_list = std::move(new_dcps);
         }
 
-        GOESLRITDataDecoderModule::DCPList GOESLRITDataDecoderModule::readDCPs()
+        GOESLRITDataDecoderModule::DCPList GOESLRITDataDecoderModule::readDCPs(const std::string &pdt_path, const std::string &hads_path)
         {
             DCPList dcps;
 
-            if (std::filesystem::exists(satdump::user_path + "/PDTS_COMPRESSED.txt"))
+            if (std::filesystem::exists(pdt_path))
             {
                 logger->info("Loading PDTs...");
                 uint16_t field_offsets[] = { 0, 6, 14, 15, 18, 19, 22, 28, 34, 38, 42, 43, 45, 46,
                     47, 78, 85, 93, 94, 108, 124, 125, 126, 132, 156, 176, 196, 226, 237, 238, 239 };
 
-                std::ifstream read_pdts(satdump::user_path + "/PDTS_COMPRESSED.txt");
+                std::ifstream read_pdts(pdt_path);
                 std::string file_line;
                 size_t bad_lines = 0;
                 std::string first_error;
@@ -416,10 +432,10 @@ namespace goes
             }
 
             // Load PE info
-            if (std::filesystem::exists(satdump::user_path + "/all_dcp_defs.txt"))
+            if (std::filesystem::exists(hads_path))
             {
                 logger->info("Loading HADS data...");
-                std::ifstream read_hads(satdump::user_path + "/all_dcp_defs.txt");
+                std::ifstream read_hads(hads_path);
                 std::string hads_line;
                 size_t bad_lines = 0;
                 std::string first_error;

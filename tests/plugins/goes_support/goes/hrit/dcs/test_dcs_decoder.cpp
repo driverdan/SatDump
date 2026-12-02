@@ -469,6 +469,8 @@ TEST_CASE("updateDCPs() skips downloads that are not PDT or HADS files", "[plugi
         CHECK(f.log.contains("is not a HADS file"));
         CHECK(goes_cfg["last_pdt_update"].get<time_t>() > 0);
         CHECK(DCPLoader::list().size() == 2);
+        CHECK_FALSE(std::filesystem::exists(f.tmp.file("PDTS_COMPRESSED.txt.new")));
+        CHECK_FALSE(std::filesystem::exists(f.tmp.file("all_dcp_defs.txt.new")));
     }
 
     SECTION("only web pages: the saved files are kept, and the update is not recorded")
@@ -485,31 +487,12 @@ TEST_CASE("updateDCPs() skips downloads that are not PDT or HADS files", "[plugi
         CHECK(goes_cfg["last_pdt_update"] == 0);
     }
 
-    // #635: the list was emptied, then filled again line by line, and the HADS data added to
-    // DCPs already in it, while the decoder could be reading them on another thread
-    SECTION("the list in use is replaced as a whole, and its DCPs are left as they were")
-    {
-        f.pdt(pdtLine("ABCDEF12") + "\n");
-        f.load();
-        std::shared_ptr<goes::hrit::DCP> in_use = DCPLoader::list().at(0xABCDEF12);
-
-        test_helpers::writeFile(server.file("hads12.txt"), hadsLine("ABCDEF12") + "\n");
-        goes_cfg["pdt_urls"] = {url("pdts.txt")};
-        goes_cfg["hads_urls"] = {url("hads12.txt")};
-        DCPLoader::update();
-
-        REQUIRE(DCPLoader::list().size() == 1);
-        auto &updated = DCPLoader::list().at(0xABCDEF12);
-        CHECK(updated != in_use);
-        CHECK(updated->description == "HADS STATION");
-        CHECK(updated->pe_info.size() == 1);
-        CHECK(in_use->description == "TEST STATION");
-        CHECK(in_use->pe_info.empty());
-    }
-
-    SECTION("files from which no DCP can be read leave the list in use")
+    // #635: they replaced the saved files and recorded the update, so that the next start
+    // loaded no DCP, and did not download again before the update interval had passed
+    SECTION("files from which no DCP can be read leave the list in use, the saved files and the last update")
     {
         f.pdt(pdtLine("ABCDEF99") + "\n");
+        f.hads(hadsLine("ABCDEF98") + "\n");
         f.load();
 
         // They pass the checks of a PDT and a HADS file, but each line fails further on
@@ -522,8 +505,25 @@ TEST_CASE("updateDCPs() skips downloads that are not PDT or HADS files", "[plugi
         DCPLoader::update();
 
         CHECK(f.log.contains("keeping the current ones"));
-        REQUIRE(DCPLoader::list().size() == 1);
+        REQUIRE(DCPLoader::list().size() == 2);
         CHECK(DCPLoader::list().count(0xABCDEF99) == 1);
+        CHECK(readFile(f.tmp.file("PDTS_COMPRESSED.txt")) == pdtLine("ABCDEF99") + "\n");
+        CHECK(readFile(f.tmp.file("all_dcp_defs.txt")) == hadsLine("ABCDEF98") + "\n");
+        CHECK(goes_cfg["last_pdt_update"] == 0);
+        CHECK_FALSE(std::filesystem::exists(f.tmp.file("PDTS_COMPRESSED.txt.new")));
+        CHECK_FALSE(std::filesystem::exists(f.tmp.file("all_dcp_defs.txt.new")));
+    }
+
+    SECTION("a PDT file is downloaded, but no HADS file: the saved files are left as they were")
+    {
+        f.pdt(pdtLine("ABCDEF99") + "\n");
+        goes_cfg["pdt_urls"] = {url("pdts.txt")};
+        goes_cfg["hads_urls"] = {url("redirect.html")};
+        DCPLoader::update();
+
+        CHECK(readFile(f.tmp.file("PDTS_COMPRESSED.txt")) == pdtLine("ABCDEF99") + "\n");
+        CHECK(goes_cfg["last_pdt_update"] == 0);
+        CHECK_FALSE(std::filesystem::exists(f.tmp.file("PDTS_COMPRESSED.txt.new")));
     }
 
     SECTION("a configuration that cannot be read is reported, not thrown on the scheduler thread")

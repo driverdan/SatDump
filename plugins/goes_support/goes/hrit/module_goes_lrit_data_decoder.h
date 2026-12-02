@@ -70,7 +70,7 @@ namespace goes
             void saveLRITFile(satdump::xrit::XRITFile &file, std::string path);
 
             static void loadDCPs();
-            static DCPList readDCPs();
+            static DCPList readDCPs(const std::string &pdt_path, const std::string &hads_path);
             static void downloadDCPs();
 
             bool processDCS(uint8_t *data, size_t size);
