@@ -251,7 +251,7 @@ TEST_CASE("Bad PDT and HADS lines are skipped and leave the DCP list usable", "[
         f.pdt(REDIRECT_PAGE);
         f.load();
         CHECK(DCPLoader::list().empty());
-        CHECK(f.log.contains("Error loading PDT line"));
+        CHECK(f.log.contains("Skipped 2 PDT lines that could not be read"));
     }
 
     SECTION("a PDT file that is a web page, then the HADS file")
@@ -290,7 +290,7 @@ TEST_CASE("Bad PDT and HADS lines are skipped and leave the DCP list usable", "[
     {
         f.hads(hadsLine("ABCDEF12", "XX") + "\n" + hadsLine("ABCDEF34") + "\n" + hadsLine("ABCDEF56") + "\n");
         f.load();
-        CHECK(f.log.contains("Error parsing HADS line"));
+        CHECK(f.log.contains("HADS lines that could not be read"));
         // Not left in the list half filled
         CHECK(DCPLoader::list().count(0xABCDEF12) == 0);
         CHECK(DCPLoader::list().size() == 2);
@@ -307,7 +307,7 @@ TEST_CASE("Bad PDT and HADS lines are skipped and leave the DCP list usable", "[
         f.pdt(pdtLine("ABCDEF12") + "\n");
         f.hads(badLatitude("ABCDEF12") + "\n" + badLatitude("ABCDEF34") + "\n" + hadsLine("ABCDEF56") + "\n");
         f.load();
-        CHECK(f.log.contains("Error parsing HADS line"));
+        CHECK(f.log.contains("HADS lines that could not be read"));
         REQUIRE(DCPLoader::list().size() == 2);
         // The DCP of the PDT file is left as it was
         auto &dcp = DCPLoader::list().at(0xABCDEF12);
@@ -326,7 +326,7 @@ TEST_CASE("Bad PDT and HADS lines are skipped and leave the DCP list usable", "[
         f.pdt(pdtLine("ABCDEF12") + "\n");
         f.hads(line + "\n");
         f.load();
-        CHECK(f.log.contains("Error parsing HADS line"));
+        CHECK(f.log.contains("HADS lines that could not be read"));
         REQUIRE(DCPLoader::list().size() == 1);
         auto &dcp = DCPLoader::list().at(0xABCDEF12);
         CHECK_THAT(dcp->lat, Catch::Matchers::WithinAbs(58 + 22 / 60.0 + 53 / 3600.0, 1e-4));
@@ -341,6 +341,76 @@ TEST_CASE("Bad PDT and HADS lines are skipped and leave the DCP list usable", "[
         CHECK(DCPLoader::list().size() == 1);
         CHECK(DCPLoader::list().count(0xABCDEF56) == 1);
     }
+}
+
+// #635: the PDT is fixed width in characters, and the DADDS one has descriptions with UTF-8
+// characters of 2 and 3 bytes, which moved the fields after them. Every bad line was logged.
+TEST_CASE("PDT lines with UTF-8 descriptions are read by character", "[plugins][goes_support][goes_dcs]")
+{
+    LoaderFixture f;
+
+    // A PDT line whose description is this one, of the same number of characters as "TEST STATION"
+    auto withDescription = [](const std::string &address, const std::string &description)
+    {
+        std::string line = pdtLine(address);
+        return line.replace(line.find("TEST STATION"), 12, description);
+    };
+
+    f.pdt(withDescription("ABCDEF01", "TEST STATI\xc3\x93N") + "\n" +           // Ó, 2 bytes
+          withDescription("ABCDEF02", "TEST \xe2\x80\x93 STATI") + "\n" +      // –, 3 bytes
+          withDescription("ABCDEF03", "TEST STATI\xf0\x9f\x93\xa1N") + "\n" + // 📡, 4 bytes
+          withDescription("ABCDEF04", "TEST STATI\xffN") + "\n" +               // Not UTF-8: a byte of its own
+          withDescription("ABCDEF05", "TEST STATI\xc3N") + "\n");               // A cut sequence: the same
+    f.load();
+
+    REQUIRE(DCPLoader::list().size() == 5);
+    for (auto &[address, dcp] : DCPLoader::list())
+    {
+        CAPTURE(address);
+        CHECK(dcp->agency == "AGENCY");
+        CHECK(dcp->transmit_interval == 3600);
+        CHECK(dcp->data_format == 'A');
+        CHECK(dcp->state == "AK");
+        CHECK_THAT(dcp->lat, Catch::Matchers::WithinAbs(58 + 22 / 60.0 + 53 / 3600.0, 1e-4));
+        CHECK_THAT(dcp->lon, Catch::Matchers::WithinAbs(-(134 + 38 / 60.0 + 46 / 3600.0), 1e-4));
+    }
+    // Characters that are not ASCII are left out of the text fields, as before
+    CHECK(DCPLoader::list().at(0xABCDEF01)->description == "TEST STATIN");
+    CHECK(DCPLoader::list().at(0xABCDEF02)->description == "TEST  STATI");
+    CHECK(DCPLoader::list().at(0xABCDEF03)->description == "TEST STATIN");
+    CHECK(DCPLoader::list().at(0xABCDEF04)->description == "TEST STATIN");
+    CHECK(DCPLoader::list().at(0xABCDEF05)->description == "TEST STATIN");
+    CHECK_FALSE(f.log.contains("PDT lines that could not be read"));
+}
+
+TEST_CASE("PDT and HADS lines that cannot be read are reported once per file", "[plugins][goes_support][goes_dcs]")
+{
+    LoaderFixture f;
+    std::string bad_lat = pdtLine("ABCDEF01");
+    bad_lat.replace(bad_lat.find("+582253"), 7, "+XX2253");
+    std::string bad_interval = hadsLine("ABCDEF02", "XX");
+    std::string pdt, hads;
+    for (int i = 0; i < 50; i++)
+    {
+        pdt += bad_lat + "\n";
+        hads += bad_interval + "\n";
+    }
+    f.pdt(pdt + pdtLine("ABCDEF03") + "\n");
+    f.hads(hads + hadsLine("ABCDEF04") + "\n");
+    f.load();
+
+    CHECK(DCPLoader::list().size() == 2);
+    std::string logged = f.log.dump();
+    auto count = [&](const std::string &text)
+    {
+        int n = 0;
+        for (size_t pos = logged.find(text); pos != std::string::npos; pos = logged.find(text, pos + 1))
+            n++;
+        return n;
+    };
+    CHECK(count("Skipped 50 PDT lines that could not be read") == 1);
+    CHECK(count("Skipped 50 HADS lines that could not be read") == 1);
+    CHECK(count("could not be read") == 2);
 }
 
 // #75: the PDT servers answered with a redirect page, which was saved as the PDT file
@@ -413,6 +483,54 @@ TEST_CASE("updateDCPs() skips downloads that are not PDT or HADS files", "[plugi
         CHECK(f.log.contains("Unable to download PDTs"));
         CHECK(f.log.contains("Unable to download HADS data"));
         CHECK(goes_cfg["last_pdt_update"] == 0);
+    }
+
+    // #635: the list was emptied, then filled again line by line, and the HADS data added to
+    // DCPs already in it, while the decoder could be reading them on another thread
+    SECTION("the list in use is replaced as a whole, and its DCPs are left as they were")
+    {
+        f.pdt(pdtLine("ABCDEF12") + "\n");
+        f.load();
+        std::shared_ptr<goes::hrit::DCP> in_use = DCPLoader::list().at(0xABCDEF12);
+
+        test_helpers::writeFile(server.file("hads12.txt"), hadsLine("ABCDEF12") + "\n");
+        goes_cfg["pdt_urls"] = {url("pdts.txt")};
+        goes_cfg["hads_urls"] = {url("hads12.txt")};
+        DCPLoader::update();
+
+        REQUIRE(DCPLoader::list().size() == 1);
+        auto &updated = DCPLoader::list().at(0xABCDEF12);
+        CHECK(updated != in_use);
+        CHECK(updated->description == "HADS STATION");
+        CHECK(updated->pe_info.size() == 1);
+        CHECK(in_use->description == "TEST STATION");
+        CHECK(in_use->pe_info.empty());
+    }
+
+    SECTION("files from which no DCP can be read leave the list in use")
+    {
+        f.pdt(pdtLine("ABCDEF99") + "\n");
+        f.load();
+
+        // They pass the checks of a PDT and a HADS file, but each line fails further on
+        std::string bad_pdt = pdtLine("ABCDEF12");
+        bad_pdt.replace(bad_pdt.find("+582253"), 7, "+XX2253");
+        test_helpers::writeFile(server.file("bad_pdts.txt"), bad_pdt + "\n");
+        test_helpers::writeFile(server.file("bad_hads.txt"), hadsLine("ABCDEF34", "XX") + "\n");
+        goes_cfg["pdt_urls"] = {url("bad_pdts.txt")};
+        goes_cfg["hads_urls"] = {url("bad_hads.txt")};
+        DCPLoader::update();
+
+        CHECK(f.log.contains("keeping the current ones"));
+        REQUIRE(DCPLoader::list().size() == 1);
+        CHECK(DCPLoader::list().count(0xABCDEF99) == 1);
+    }
+
+    SECTION("a configuration that cannot be read is reported, not thrown on the scheduler thread")
+    {
+        goes_cfg["pdt_urls"] = 42;
+        CHECK_NOTHROW(DCPLoader::update());
+        CHECK(f.log.contains("Could not update the PDTs and HADS data"));
     }
 }
 #endif

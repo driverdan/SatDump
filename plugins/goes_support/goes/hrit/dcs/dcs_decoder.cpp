@@ -110,6 +110,19 @@ namespace goes
 
         void GOESLRITDataDecoderModule::updateDCPs(DCPUpdateEvent)
         {
+            // Runs on the task scheduler thread, where an exception would end the program
+            try
+            {
+                downloadDCPs();
+            }
+            catch (std::exception &e)
+            {
+                logger->error("Could not update the PDTs and HADS data for DCS processing: %s", e.what());
+            }
+        }
+
+        void GOESLRITDataDecoderModule::downloadDCPs()
+        {
             bool update_success = true;
             bool this_success = false;
             std::string file_data;
@@ -173,10 +186,17 @@ namespace goes
                 satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["last_pdt_update"] = time(NULL);
                 satdump::satdump_cfg.saveUser();
 
-                dcp_mtx.lock();
-                dcp_list.clear();
-                dcp_mtx.unlock();
-                loadDCPs();
+                // The new list is read in full before it replaces the one in use, which is never
+                // emptied or changed: the decoder may be reading its DCPs meanwhile (#635)
+                DCPList new_dcps = readDCPs();
+                if (new_dcps.empty())
+                    logger->warn("No DCP could be read from the updated PDTs and HADS data, keeping the current ones");
+                else
+                {
+                    // The old list is freed once dcp_mtx is released
+                    std::lock_guard<std::mutex> lock(dcp_mtx);
+                    dcp_list.swap(new_dcps);
+                }
             }
         }
 
@@ -195,10 +215,55 @@ namespace goes
                     satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["update_interval"].get<time_t>());
         }
 
+        // This PDT line with each UTF-8 character in a single byte. The PDT is fixed width in
+        // characters, not bytes, so a description with a character that is not ASCII moved every
+        // field after it (#635). The first byte of such a character is kept: it is not ASCII
+        // either, so the text fields drop it as before. A byte that does not begin a whole UTF-8
+        // character is kept as a character of its own.
+        static std::string pdtColumns(const std::string &line)
+        {
+            std::string columns;
+            columns.reserve(line.size());
+            for (size_t i = 0; i < line.size();)
+            {
+                uint8_t lead = line[i];
+                size_t length = 1;
+                if ((lead & 0xe0) == 0xc0)
+                    length = 2;
+                else if ((lead & 0xf0) == 0xe0)
+                    length = 3;
+                else if ((lead & 0xf8) == 0xf0)
+                    length = 4;
+
+                size_t read = 1;
+                while (read < length && i + read < line.size() && ((uint8_t)line[i + read] & 0xc0) == 0x80)
+                    read++;
+
+                columns.push_back(line[i]);
+                i += read == length ? length : 1;
+            }
+            return columns;
+        }
+
         void GOESLRITDataDecoderModule::loadDCPs()
         {
-            if (!dcp_list.empty())
-                return;
+            {
+                std::lock_guard<std::mutex> lock(dcp_mtx);
+                if (!dcp_list.empty())
+                    return;
+            }
+
+            // Read without holding dcp_mtx, which the decoder takes for each DCS message
+            DCPList new_dcps = readDCPs();
+
+            std::lock_guard<std::mutex> lock(dcp_mtx);
+            if (dcp_list.empty())
+                dcp_list = std::move(new_dcps);
+        }
+
+        GOESLRITDataDecoderModule::DCPList GOESLRITDataDecoderModule::readDCPs()
+        {
+            DCPList dcps;
 
             if (std::filesystem::exists(satdump::user_path + "/PDTS_COMPRESSED.txt"))
             {
@@ -207,11 +272,15 @@ namespace goes
                     47, 78, 85, 93, 94, 108, 124, 125, 126, 132, 156, 176, 196, 226, 237, 238, 239 };
 
                 std::ifstream read_pdts(satdump::user_path + "/PDTS_COMPRESSED.txt");
-                std::string pdt_line;
-                while (std::getline(read_pdts, pdt_line))
+                std::string file_line;
+                size_t bad_lines = 0;
+                std::string first_error;
+                while (std::getline(read_pdts, file_line))
                 {
                     try
                     {
+                        const std::string pdt_line = pdtColumns(file_line);
+
                         // A line must reach the data format field. Every field after it is checked before use.
                         if (pdt_line.size() <= field_offsets[10])
                             throw std::runtime_error("line too short");
@@ -332,14 +401,18 @@ namespace goes
 
                         // Finish up
                         uint32_t device_address = std::stoul(pdt_line.substr(field_offsets[1], 8), nullptr, 16);
-                        std::lock_guard<std::mutex> lock(dcp_mtx);
-                        dcp_list[device_address] = new_dcp;
+                        dcps[device_address] = new_dcp;
                     }
                     catch (std::exception &e)
                     {
-                        logger->warn("Error loading PDT line for DCP processing: %s", e.what());
+                        if (bad_lines++ == 0)
+                            first_error = e.what();
                     }
                 }
+
+                // One warning for the file, not one per line
+                if (bad_lines > 0)
+                    logger->warn("Skipped %zu PDT lines that could not be read (first error: %s)", bad_lines, first_error.c_str());
             }
 
             // Load PE info
@@ -348,6 +421,8 @@ namespace goes
                 logger->info("Loading HADS data...");
                 std::ifstream read_hads(satdump::user_path + "/all_dcp_defs.txt");
                 std::string hads_line;
+                size_t bad_lines = 0;
+                std::string first_error;
                 std::vector<uint16_t> hads_offsets;
                 hads_offsets.push_back(0);
 
@@ -427,9 +502,8 @@ namespace goes
                         }
 
                         std::shared_ptr<DCP> this_dcp;
-                        std::lock_guard<std::mutex> lock(dcp_mtx);
-                        if (dcp_list.count(device_address) > 0)
-                            this_dcp = dcp_list[device_address];
+                        if (dcps.count(device_address) > 0)
+                            this_dcp = dcps[device_address];
 
                         // DADDs should have all DCPs... but they do not. Fill in extras HADS has
                         else
@@ -440,7 +514,7 @@ namespace goes
 
                             // Other info
                             this_dcp->transmit_interval = std::stoi(hads_tokens[8]);
-                            dcp_list[device_address] = this_dcp;
+                            dcps[device_address] = this_dcp;
                         }
 
                         this_dcp->lat = hads_dcp.lat;
@@ -448,12 +522,19 @@ namespace goes
                         this_dcp->description = hads_tokens[9];
                         this_dcp->pe_info.insert(this_dcp->pe_info.end(), hads_dcp.pe_info.begin(), hads_dcp.pe_info.end());
                     }
-                    catch (std::exception&)
+                    catch (std::exception &e)
                     {
-                        logger->warn("Error parsing HADS line! Skipping");
+                        if (bad_lines++ == 0)
+                            first_error = e.what();
                     }
                 }
+
+                if (bad_lines > 0)
+                    logger->warn("Skipped %zu HADS lines that could not be read (first error: %s)", bad_lines, first_error.c_str());
             }
+
+            logger->info("Loaded %zu DCPs for DCS processing", dcps.size());
+            return dcps;
         }
 
         bool GOESLRITDataDecoderModule::processDCS(uint8_t* data, size_t size)
