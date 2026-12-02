@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <memory>
+#include <type_traits>
 
 using Catch::Matchers::WithinAbs;
 using satdump::projection::Projection;
@@ -290,6 +291,13 @@ namespace
     }
 } // namespace
 
+// A reallocating std::vector<Projection> moves the elements instead of copying them
+static_assert(std::is_nothrow_move_constructible_v<Projection>);
+static_assert(std::is_nothrow_move_assignable_v<Projection>);
+// Projection's moves are noexcept because those of its members are
+static_assert(std::is_nothrow_move_assignable_v<nlohmann::json>);
+static_assert(std::is_nothrow_move_assignable_v<satdump::ChannelTransform>);
+
 // Issue #171: a copy used to share the original's proj_dat buffer, which the first
 // destructor freed. ASan reports the use after free and the double free.
 TEST_CASE("Projection copies own their standard projection data", "[projection][projection_class]")
@@ -335,6 +343,67 @@ TEST_CASE("Projection copies own their standard projection data", "[projection][
         target.from_json(globeCfg());
         target = std::move(moved);
         checkGlobe(target);
+    }
+
+    SECTION("Self-move and the moved-from projection")
+    {
+        Projection p;
+        p.from_json(geosCfg());
+        REQUIRE(p.init(true, true));
+        Projection &self = p;
+        p = std::move(self);
+        checkGeos(p);
+
+        Projection moved(std::move(p));
+        checkGeos(moved);
+
+        // The moved-from projection is invalid, and can be set up again
+        CHECK(p.getFwdType() == Projection::PROJ_INVALID);
+        CHECK(p.getInvType() == Projection::PROJ_INVALID);
+        double x, y;
+        CHECK(p.forward(geodetic::geodetic_coords_t(0, 0, 0), x, y, false));
+        CHECK_THROWS(p.init(true, true)); // Its config went with the move
+        p.from_json(globeCfg());
+        REQUIRE(p.init(true, true));
+        checkGlobe(p);
+
+        Projection discarded;
+        discarded.from_json(geosCfg());
+        Projection taker(std::move(discarded));
+        checkGeos(taker);
+        // discarded is destroyed in its moved-from state at the end of the scope
+    }
+
+    SECTION("Copies of projections that are not set up")
+    {
+        Projection empty;
+        Projection empty_copy(empty);
+        CHECK(empty_copy.getFwdType() == Projection::PROJ_INVALID);
+        CHECK(empty_copy.getInvType() == Projection::PROJ_INVALID);
+
+        // init() failed
+        Projection invalid;
+        invalid.from_json({{"type", "definitely_not_a_projection"}, {"width", 10}, {"height", 10}});
+        REQUIRE_FALSE(invalid.init(true, true));
+        Projection invalid_copy = invalid;
+        CHECK(invalid_copy.getFwdType() == Projection::PROJ_INVALID);
+        CHECK(invalid_copy.getInvType() == Projection::PROJ_INVALID);
+
+        // from_json() threw
+        nlohmann::json no_width = globeCfg();
+        no_width.erase("width");
+        Projection thrown;
+        CHECK_THROWS(thrown.from_json(no_width));
+        Projection thrown_copy = thrown;
+        CHECK(thrown_copy.getFwdType() == Projection::PROJ_INVALID);
+        CHECK(thrown_copy.getInvType() == Projection::PROJ_INVALID);
+
+        // Copying one of them over a set-up projection makes it invalid
+        Projection target;
+        target.from_json(geosCfg());
+        target = invalid;
+        CHECK(target.getFwdType() == Projection::PROJ_INVALID);
+        CHECK(target.getInvType() == Projection::PROJ_INVALID);
     }
 
     SECTION("Copy of a raytraced projection")

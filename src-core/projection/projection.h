@@ -87,9 +87,9 @@ namespace satdump
              * Everything else (raytracer, TPS) is shared.
              */
             Projection(const Projection &other);
-            Projection(Projection &&other);
+            Projection(Projection &&other) noexcept;
             Projection &operator=(const Projection &other);
-            Projection &operator=(Projection &&other);
+            Projection &operator=(Projection &&other) noexcept;
 
             /**
              * @brief Initialize projection, to allow using it to

@@ -19,18 +19,19 @@ namespace satdump
 
         Projection::Projection(const Projection &other) { *this = other; }
 
-        Projection::Projection(Projection &&other) { *this = std::move(other); }
+        Projection::Projection(Projection &&other) noexcept { *this = std::move(other); }
 
         Projection &Projection::operator=(const Projection &other)
         {
             if (this == &other)
                 return *this;
 
+            // Invalid until done, so that a throwing copy below (e.g. bad_alloc)
+            // does not leave a standard type with no proj_dat
             ::proj::projection_free(&std_proj);
+            fwd_type = inv_type = PROJ_INVALID;
 
             d_cfg = other.d_cfg;
-            fwd_type = other.fwd_type;
-            inv_type = other.inv_type;
             width = other.width;
             height = other.height;
             raytracer = other.raytracer;
@@ -41,12 +42,14 @@ namespace satdump
             proj_timestamp = other.proj_timestamp;
             has_2nd_transform = other.has_2nd_transform;
             transform2 = other.transform2;
+            fwd_type = other.fwd_type;
+            inv_type = other.inv_type;
 
             setup_std_proj_copy();
             return *this;
         }
 
-        Projection &Projection::operator=(Projection &&other)
+        Projection &Projection::operator=(Projection &&other) noexcept
         {
             if (this == &other)
                 return *this;
@@ -78,17 +81,21 @@ namespace satdump
                 return;
 
             // Same as init() did for the original, from the same config
+            std::string error = "setup failed";
             try
             {
                 std_proj = d_cfg;
                 if (!::proj::projection_setup(&std_proj))
                     return;
             }
-            catch (std::exception &)
+            catch (std::exception &e)
             {
+                error = e.what();
             }
 
-            // Cannot happen as the original was set up from the same config
+            // Should not happen as the original was set up from the same config,
+            // unless out of memory
+            logger->error("Could not set up the copy of a standard projection, it is now invalid! (%s)", error.c_str());
             ::proj::projection_free(&std_proj);
             fwd_type = inv_type = PROJ_INVALID;
         }
