@@ -1,5 +1,4 @@
 #include "histogram_utils.h"
-#include <limits>
 
 #include "logger.h"
 
@@ -27,20 +26,6 @@ namespace satdump
                 for (int i = 1; i < (int)hist.size(); i++)
                     equ_hist[i] = hist[i] + equ_hist[i - 1];
                 return equ_hist;
-            }
-
-            int try_find_val(std::vector<int> &array, int val)
-            {
-                int pos = -1;
-                for (int i = 0; i < (int)array.size(); i++)
-                {
-                    if (array[i] == val)
-                    {
-                        pos = i;
-                        return pos;
-                    }
-                }
-                return pos;
             }
 
             /*int try_find_val_around(std::vector<int> &array, int cent_pos, int val)
