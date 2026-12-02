@@ -13,8 +13,84 @@ namespace satdump
 
         Projection::~Projection()
         {
-            if (fwd_type == PROJ_STANDARD || inv_type == PROJ_STANDARD)
-                ::proj::projection_free(&std_proj);
+            // proj_dat may also be set when the standard setup failed half-way
+            ::proj::projection_free(&std_proj);
+        }
+
+        Projection::Projection(const Projection &other) { *this = other; }
+
+        Projection::Projection(Projection &&other) { *this = std::move(other); }
+
+        Projection &Projection::operator=(const Projection &other)
+        {
+            if (this == &other)
+                return *this;
+
+            ::proj::projection_free(&std_proj);
+
+            d_cfg = other.d_cfg;
+            fwd_type = other.fwd_type;
+            inv_type = other.inv_type;
+            width = other.width;
+            height = other.height;
+            raytracer = other.raytracer;
+            transform = other.transform;
+            std_proj = other.std_proj;
+            std_proj.proj_dat = nullptr; // Never share the other's buffer
+            tps_fwd = other.tps_fwd;
+            proj_timestamp = other.proj_timestamp;
+            has_2nd_transform = other.has_2nd_transform;
+            transform2 = other.transform2;
+
+            setup_std_proj_copy();
+            return *this;
+        }
+
+        Projection &Projection::operator=(Projection &&other)
+        {
+            if (this == &other)
+                return *this;
+
+            ::proj::projection_free(&std_proj);
+
+            d_cfg = std::move(other.d_cfg);
+            fwd_type = other.fwd_type;
+            inv_type = other.inv_type;
+            width = other.width;
+            height = other.height;
+            raytracer = std::move(other.raytracer);
+            transform = std::move(other.transform);
+            std_proj = other.std_proj;
+            tps_fwd = std::move(other.tps_fwd);
+            proj_timestamp = other.proj_timestamp;
+            has_2nd_transform = other.has_2nd_transform;
+            transform2 = std::move(other.transform2);
+
+            // Take over the buffer, and leave other empty
+            other.std_proj.proj_dat = nullptr;
+            other.fwd_type = other.inv_type = PROJ_INVALID;
+            return *this;
+        }
+
+        void Projection::setup_std_proj_copy()
+        {
+            if (fwd_type != PROJ_STANDARD && inv_type != PROJ_STANDARD)
+                return;
+
+            // Same as init() did for the original, from the same config
+            try
+            {
+                std_proj = d_cfg;
+                if (!::proj::projection_setup(&std_proj))
+                    return;
+            }
+            catch (std::exception &)
+            {
+            }
+
+            // Cannot happen as the original was set up from the same config
+            ::proj::projection_free(&std_proj);
+            fwd_type = inv_type = PROJ_INVALID;
         }
 
         bool Projection::init(bool fwd, bool inv)
@@ -52,6 +128,10 @@ namespace satdump
             ///////////////////////////////////////////////////////////
             // Attempt to setup a standard projection first
             ///////////////////////////////////////////////////////////
+            // Drop what an earlier init() set up
+            ::proj::projection_free(&std_proj);
+            fwd_type = inv_type = PROJ_INVALID;
+
             try
             {
                 std_proj = d_cfg;

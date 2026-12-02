@@ -74,9 +74,22 @@ namespace satdump
             bool has_2nd_transform = false;
             ChannelTransform transform2; // TODO DOCUMENT
 
+        private:
+            void setup_std_proj_copy();
+
         public:
             Projection();
             ~Projection();
+
+            /*
+             * std_proj owns its proj_dat buffer, so copies set up their own
+             * standard projection again from the config, and moves take it over.
+             * Everything else (raytracer, TPS) is shared.
+             */
+            Projection(const Projection &other);
+            Projection(Projection &&other);
+            Projection &operator=(const Projection &other);
+            Projection &operator=(Projection &&other);
 
             /**
              * @brief Initialize projection, to allow using it to
