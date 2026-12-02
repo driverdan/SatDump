@@ -265,6 +265,68 @@ TEST_CASE("SoftSymbolReader does not set EOF while hard symbols of the last bloc
         REQUIRE(rest[i] == expectedHardSymbol(content, 1000 + i));
 }
 
+TEST_CASE("SoftSymbolReader hands out every hard symbol of a short last block before setting EOF", "[common][codings][soft_reader]")
+{
+    // One full 1024 byte block, then a short one
+    std::string content = makeHardBytes(1024 + 300);
+    std::istringstream in(content);
+    std::shared_ptr<dsp::RingBuffer<uint8_t>> fifo;
+    satdump::pipeline::ModuleDataType type = satdump::pipeline::DATA_FILE;
+    nlohmann::json params = {{"hard_symbols", true}};
+
+    satdump::SoftSymbolReader reader(in, fifo, type, params);
+
+    // Fewer than 8192 symbols per call, looping on !eof() like the decoders do. The last call
+    // asks for more symbols than are left.
+    const size_t total = content.size() * 8;
+    const size_t chunk = 1000;
+    std::vector<int8_t> buf(chunk);
+    size_t pos = 0, mismatches = 0, first = 0;
+    while (!in.eof())
+    {
+        REQUIRE(pos < total);
+        reader.readSoftSymbols(buf.data(), (int)chunk);
+        for (size_t i = 0; i < chunk; i++)
+        {
+            // Past the end of the file, the rest of the buffer is erasures
+            int8_t expected = pos + i < total ? expectedHardSymbol(content, pos + i) : 0;
+            if (!(buf[i] == expected) && mismatches++ == 0)
+                first = pos + i;
+        }
+        pos += chunk;
+    }
+    INFO("first mismatch at symbol " << first);
+    REQUIRE(mismatches == 0);
+    // Every symbol was handed out, and the loop ran no more than needed for it
+    CHECK(pos >= total);
+    CHECK(pos < total + chunk);
+}
+
+TEST_CASE("SoftSymbolReader does not set EOF before the last hard symbol of a short last block", "[common][codings][soft_reader]")
+{
+    std::string content = makeHardBytes(300);
+    std::istringstream in(content);
+    std::shared_ptr<dsp::RingBuffer<uint8_t>> fifo;
+    satdump::pipeline::ModuleDataType type = satdump::pipeline::DATA_FILE;
+    nlohmann::json params = {{"hard_symbols", true}};
+
+    satdump::SoftSymbolReader reader(in, fifo, type, params);
+
+    // The whole (short) file is read as one block, but only part of it is handed out
+    std::vector<int8_t> buf(1000);
+    reader.readSoftSymbols(buf.data(), 1000);
+    CHECK_FALSE(in.eof());
+    for (size_t i = 0; i < buf.size(); i++)
+        REQUIRE(buf[i] == expectedHardSymbol(content, i));
+
+    // Exactly the rest of it
+    std::vector<int8_t> rest(300 * 8 - 1000);
+    reader.readSoftSymbols(rest.data(), (int)rest.size());
+    CHECK(in.eof());
+    for (size_t i = 0; i < rest.size(); i++)
+        REQUIRE(rest[i] == expectedHardSymbol(content, 1000 + i));
+}
+
 TEST_CASE("SoftSymbolReader does not touch the file stream in stream mode", "[common][codings][soft_reader]")
 {
     std::string content = makeSoftString(100);

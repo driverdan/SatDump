@@ -332,6 +332,25 @@ TEST_CASE("CCSDSSimplePSKDecoderModule emits each CADU once for frame-aligned ha
     CHECK(readBytes(m->getOutput()) == concat(cadus));
 }
 
+// The hard symbol reader reads 1024 byte blocks, and the decoder takes cadu_size symbols per call.
+// A short last block used to set EOF as soon as it was read, so the loop stopped before the rest
+// of its bits were handed out and the last CADUs were lost (#600).
+TEST_CASE("CCSDSSimplePSKDecoderModule emits every CADU of a short last hard symbol block", "[pipeline][modules][ccsds_simple_psk_decoder]")
+{
+    TempDir tmp("pipe_ccsds");
+    // 11 CADUs of 128 bytes: one full 1024 byte block, then a short one of 384 bytes
+    auto cadus = makeCadus(11, 17);
+    std::string input = tmp.file("in.bin");
+    writeBytes(input, concat(cadus));
+
+    auto params = bpskParams();
+    params["hard_symbols"] = true;
+    auto m = runDecoder(input, tmp.file("out"), params);
+    auto out = readBytes(m->getOutput());
+    CHECK(out.size() / CADU_BYTES == cadus.size());
+    CHECK(out == concat(cadus));
+}
+
 TEST_CASE("CCSDSSimplePSKDecoderModule outputs nothing for an empty input file", "[pipeline][modules][ccsds_simple_psk_decoder]")
 {
     TempDir tmp("pipe_ccsds");
