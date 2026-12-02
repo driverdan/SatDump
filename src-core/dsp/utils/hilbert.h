@@ -85,9 +85,10 @@ namespace satdump
             {
                 if (key == "ntaps")
                 {
-                    // firdes::hilbert() throws for an even count, from work() if the block runs
+                    // firdes::hilbert() throws for an even count, from work() if the block runs,
+                    // and its gain is 0 with a single tap, so every output would be NaN
                     int nt = v.get<int>();
-                    if (nt < 1 || nt % 2 == 0)
+                    if (nt < 3 || nt % 2 == 0)
                         return RES_ERR;
                     set_param(p_ntaps, nt);
                 }

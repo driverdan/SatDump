@@ -252,20 +252,36 @@ TEST_CASE("ndsp HilbertBlock applies buffer_size set while running", "[dsp][util
         CHECK(sizes[i] <= 300);
 }
 
-TEST_CASE("ndsp HilbertBlock rejects an even or non-positive number of taps", "[dsp][utils][hilbert]")
+TEST_CASE("ndsp HilbertBlock rejects an even number of taps or fewer than 3", "[dsp][utils][hilbert]")
 {
     // firdes::hilbert only accepts odd tap counts. These used to be accepted, and
-    // init() then threw, from work() on the block thread when the block was running (#162)
+    // init() then threw, from work() on the block thread when the block was running (#162).
+    // A single tap gives a zero gain in firdes::hilbert, and NaN output.
     HilbertBlock b;
-    for (int n : {64, 2, 0, -1, -4})
+    for (int n : {64, 2, 1, 0, -1, -4})
     {
         INFO("ntaps = " << n);
         CHECK(b.set_cfg("ntaps", n) == Block::RES_ERR);
     }
     CHECK(b.get_cfg("ntaps") == 65);
     CHECK_FALSE(b.needs_reinit);
-    CHECK(b.set_cfg("ntaps", 1) == Block::RES_OK);
-    CHECK(b.get_cfg("ntaps") == 1);
+    CHECK(b.set_cfg("ntaps", 3) == Block::RES_OK);
+    CHECK(b.get_cfg("ntaps") == 3);
+}
+
+TEST_CASE("ndsp HilbertBlock with 3 taps gives finite output", "[dsp][utils][hilbert]")
+{
+    auto b = std::make_shared<HilbertBlock>();
+    REQUIRE(b->set_cfg("ntaps", 3) == Block::RES_OK);
+    auto in = ndsp_test::randomFloats(500, 29);
+    auto r = ndsp_test::runSimple<float, complex_t>(b, in, 100);
+    REQUIRE(r.completed);
+    REQUIRE(r.out().size() == in.size());
+    size_t non_finite = 0;
+    for (auto &c : r.out())
+        if (!std::isfinite(c.real) || !std::isfinite(c.imag))
+            non_finite++;
+    CHECK(non_finite == 0);
 }
 
 TEST_CASE("ndsp HilbertBlock keeps running after an even number of taps is rejected", "[dsp][utils][hilbert]")
