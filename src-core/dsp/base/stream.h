@@ -51,6 +51,8 @@ namespace satdump
 
             inline bool try_dequeue(DSPBuffer &b) { return fifo.try_dequeue(b); }
 
+            inline bool wait_dequeue_timed(DSPBuffer &b, int64_t timeout_usecs) { return fifo.wait_dequeue_timed(b, timeout_usecs); }
+
             DSPBuffer alloc(size_t size)
             {
                 DSPBuffer b;

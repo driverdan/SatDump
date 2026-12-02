@@ -5,6 +5,7 @@
 #include "dsp/block_helpers.h"
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace satdump
 {
@@ -20,13 +21,36 @@ namespace satdump
             int active_id = 0;
 
         private:
+            // Inputs linked with set_input(). The others are not waited for, as nothing ends them
+            std::vector<bool> input_linked;
+
+            // State of one run, only used by work() : which inputs sent their terminator (and whether
+            // it should propagate), and whether the output was ended
+            std::vector<bool> input_ended;
+            std::vector<bool> input_propagates;
+            bool output_ended = false;
+
+            void handle_buffer(DSPStream &fifo, DSPBuffer &iblk, int i, bool active);
+            void end_output(bool propagate);
             bool work();
 
         public:
             SelectorBlock();
             ~SelectorBlock();
 
-            void init() {}
+            void init()
+            {
+                input_ended.clear();
+                input_propagates.clear();
+                output_ended = false;
+            }
+
+            void set_input(BlockIO f, int i)
+            {
+                std::lock_guard<std::mutex> lock_mtx(in_mtx);
+                Block::set_input(f, i);
+                input_linked[i] = true;
+            }
 
             nlohmann::ordered_json get_cfg_list()
             {
@@ -63,6 +87,7 @@ namespace satdump
                     if (no != ninputs)
                     {
                         Block::inputs.clear();
+                        input_linked.assign(ninputs, false);
                         for (int i = 0; i < ninputs; i++)
                         {
                             BlockIO o = {"in" + std::to_string(i + 1), getTypeSampleType<T>()};

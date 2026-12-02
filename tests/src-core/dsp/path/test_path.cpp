@@ -4,6 +4,10 @@
 #include "dsp/path/switch.h"
 #include <catch2/catch_test_macros.hpp>
 
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+
 using namespace satdump::ndsp;
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -271,7 +275,9 @@ TEST_CASE("ndsp SelectorBlock forwards the active input only", "[dsp][path][sele
         ndsp_test::pushSamples(*ins[2], std::vector<float>{(float)k, (float)k + 0.5f});
     }
     REQUIRE(col.waitFor(20));
-    ndsp_test::pushTerminator(*ins[2]);
+    // It only ends once every input did
+    for (auto &i : ins)
+        ndsp_test::pushTerminator(*i);
     REQUIRE(ndsp_test::stopBlock(b));
     REQUIRE(col.waitForTerminator());
     col.finish();
@@ -285,24 +291,153 @@ TEST_CASE("ndsp SelectorBlock forwards the active input only", "[dsp][path][sele
     }
 }
 
-TEST_CASE("ndsp SelectorBlock stops on a terminator from any input", "[dsp][path][selector]")
+TEST_CASE("ndsp SelectorBlock keeps forwarding after an inactive input ended", "[dsp][path][selector]")
 {
-    auto b = std::make_shared<SelectorBlock<complex_t>>();
+    auto b = std::make_shared<SelectorBlock<float>>();
     b->set_cfg("ninputs", 2);
     auto i0 = std::make_shared<DSPStream>(4);
     auto i1 = std::make_shared<DSPStream>(4);
-    b->set_input({"in", DSP_SAMPLE_TYPE_CF32, i0}, 0);
-    b->set_input({"in", DSP_SAMPLE_TYPE_CF32, i1}, 1);
-    ndsp_test::Collector<complex_t> col(b->get_output(0, 4).fifo);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, i0}, 0);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, i1}, 1);
+    ndsp_test::Collector<float> col(b->get_output(0, 4).fifo);
     b->start();
-    // Terminator on the inactive input
+
+    // The inactive input ends first : the active one is still forwarded
     ndsp_test::pushTerminator(*i1);
+    ndsp_test::pushSamples(*i0, std::vector<float>{1, 2});
+    CHECK(col.waitFor(2));
+    CHECK_FALSE(col.gotTerminator());
+
+    ndsp_test::pushTerminator(*i0);
+    CHECK(col.waitForTerminator());
     REQUIRE(ndsp_test::stopBlock(b));
-    REQUIRE(col.waitForTerminator());
     col.finish();
-    CHECK(col.data().empty());
+    CHECK(col.data() == std::vector<float>{1, 2});
     CHECK(col.propagatingTerminators() == 1);
 }
+
+TEST_CASE("ndsp SelectorBlock ends its output with the active input and drains the others", "[dsp][path][selector]")
+{
+    auto b = std::make_shared<SelectorBlock<float>>();
+    b->set_cfg("ninputs", 2);
+    auto i0 = std::make_shared<DSPStream>(4);
+    auto i1 = std::make_shared<DSPStream>(4);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, i0}, 0);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, i1}, 1);
+    ndsp_test::Collector<float> col(b->get_output(0, 4).fifo);
+    b->start();
+
+    // The output ends at once, without waiting for the inactive input
+    ndsp_test::pushSamples(*i0, std::vector<float>{5});
+    ndsp_test::pushTerminator(*i0);
+    REQUIRE(col.waitForTerminator());
+
+    // ...which is still drained, more than its stream holds, so its upstream can end too
+    auto pushed = ndsp_test::runDetached(
+        [i1]()
+        {
+            for (int k = 0; k < 12; k++)
+                ndsp_test::pushSamples(*i1, std::vector<float>{-1});
+            ndsp_test::pushTerminator(*i1);
+        });
+    bool drained = ndsp_test::waitUntil([pushed]() { return (bool)*pushed; });
+    CHECK(drained);
+    if (!drained)
+    {
+        ndsp_test::leakForever(i1);
+        ndsp_test::leakForever(b);
+        col.abandon();
+        return;
+    }
+
+    REQUIRE(ndsp_test::stopBlock(b));
+    col.finish();
+    CHECK(col.data() == std::vector<float>{5});
+    CHECK(col.terminators() == 1);
+}
+
+TEST_CASE("ndsp SelectorBlock stop_now ends it once the output ended", "[dsp][path][selector]")
+{
+    auto b = std::make_shared<SelectorBlock<float>>();
+    b->set_cfg("ninputs", 2);
+    auto i0 = std::make_shared<DSPStream>(4);
+    auto i1 = std::make_shared<DSPStream>(4);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, i0}, 0);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, i1}, 1);
+    ndsp_test::Collector<float> col(b->get_output(0, 4).fifo);
+    b->start();
+
+    // The inactive input never ends
+    ndsp_test::pushTerminator(*i0);
+    REQUIRE(col.waitForTerminator());
+    REQUIRE(ndsp_test::stopBlock(b, true));
+    col.finish();
+    CHECK(col.terminators() == 1);
+}
+
+TEST_CASE("ndsp SelectorBlock set_cfg does not wait for room in the output", "[dsp][path][selector]")
+{
+    auto b = std::make_shared<SelectorBlock<float>>();
+    b->set_cfg("ninputs", 2);
+    auto i0 = std::make_shared<DSPStream>(4);
+    auto i1 = std::make_shared<DSPStream>(4);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, i0}, 0);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, i1}, 1);
+    auto out = b->get_output(0, 2).fifo;
+    b->start();
+
+    // Nothing reads the output : once it is full, the block waits for room in it
+    for (int k = 0; k < 3; k++)
+        ndsp_test::pushSamples(*i0, std::vector<float>{(float)k});
+    REQUIRE(ndsp_test::waitUntil([&]() { return out->size_approx() == 2 && i0->size_approx() == 0; }));
+
+    auto set = ndsp_test::runDetached([b]() { b->set_cfg("active_id", 1); });
+    CHECK(ndsp_test::waitUntil([set]() { return (bool)*set; }, std::chrono::milliseconds(5000)));
+
+    // Unblock everything, then stop
+    ndsp_test::Collector<float> col(out);
+    bool ended = ndsp_test::waitUntil([set]() { return (bool)*set; });
+    ndsp_test::pushTerminator(*i0);
+    ndsp_test::pushTerminator(*i1);
+    REQUIRE(ended);
+    REQUIRE(ndsp_test::stopBlock(b));
+    col.finish();
+    // The buffer it was sending when the active input changed still went out
+    CHECK(col.data() == std::vector<float>{0, 1, 2});
+}
+
+#ifndef _WIN32
+TEST_CASE("ndsp SelectorBlock does not spin while its inputs are idle", "[dsp][path][selector]")
+{
+    auto b = std::make_shared<SelectorBlock<float>>();
+    b->set_cfg("ninputs", 2);
+    auto i0 = std::make_shared<DSPStream>(4);
+    auto i1 = std::make_shared<DSPStream>(4);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, i0}, 0);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, i1}, 1);
+    auto out = b->get_output(0, 4).fifo;
+    b->start();
+
+    // CPU time of the whole process over an idle period, in which only the block runs
+    auto cpu = []()
+    {
+        rusage ru;
+        getrusage(RUSAGE_SELF, &ru);
+        return ru.ru_utime.tv_sec + ru.ru_stime.tv_sec + (ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) / 1e6;
+    };
+    double c0 = cpu();
+    auto t0 = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    double used = cpu() - c0;
+
+    ndsp_test::pushTerminator(*i0);
+    ndsp_test::pushTerminator(*i1);
+    REQUIRE(ndsp_test::stopBlock(b));
+    // A busy loop takes a whole core
+    CHECK(used < 0.25 * wall);
+}
+#endif
 
 TEST_CASE("ndsp SelectorBlock non-propagating terminator", "[dsp][path][selector]")
 {
