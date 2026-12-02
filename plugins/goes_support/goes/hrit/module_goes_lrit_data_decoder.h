@@ -49,7 +49,11 @@ namespace goes
             std::set<uint32_t> filtered_dcps;
 
             inline static std::map<std::string, std::string> shef_codes;
-            inline static std::map<uint32_t, std::shared_ptr<DCP>> dcp_list;
+
+            // The DCPs, by address. A DCP in the list is never changed: an update replaces the
+            // whole list, as the decoder may still be reading DCPs it took from it
+            using DCPList = std::map<uint32_t, std::shared_ptr<DCP>>;
+            inline static DCPList dcp_list;
             inline static std::mutex dcp_mtx;
 
             enum CustomFileParams
@@ -66,6 +70,8 @@ namespace goes
             void saveLRITFile(satdump::xrit::XRITFile &file, std::string path);
 
             static void loadDCPs();
+            static DCPList readDCPs(const std::string &pdt_path, const std::string &hads_path);
+            static void downloadDCPs();
 
             bool processDCS(uint8_t *data, size_t size);
             void drawDCSUI();
