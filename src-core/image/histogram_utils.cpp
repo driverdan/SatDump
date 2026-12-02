@@ -62,21 +62,29 @@ namespace satdump
                 return try_find_val(array, val);
             }*/
 
-            int find_target_value_hist(std::vector<int> &array, int cent_pos, int val)
+            /**
+             * Find the position of val in array. If it is absent, use the
+             * smallest value above it, or failing that the largest value
+             * below it (first position of that value in both cases).
+             * Returns -1 if val is negative or the array is empty.
+             */
+            int find_target_value_hist(std::vector<int> &array, int /*cent_pos*/, int val)
             {
-                if (val == std::numeric_limits<int>::max())
-                    return -1;
                 if (val < 0)
                     return -1;
 
-                int pos = try_find_val(array, val);
-                if (pos == -1)
+                int pos_above = -1, pos_below = -1;
+                for (int i = 0; i < (int)array.size(); i++)
                 {
-                    pos = find_target_value_hist(array, cent_pos, val + 1);
-                    if (pos == -1)
-                        pos = find_target_value_hist(array, cent_pos, val - 1);
+                    if (array[i] == val)
+                        return i;
+                    else if (array[i] > val && (pos_above == -1 || array[i] < array[pos_above]))
+                        pos_above = i;
+                    else if (array[i] < val && (pos_below == -1 || array[i] > array[pos_below]))
+                        pos_below = i;
                 }
-                return pos;
+
+                return pos_above != -1 ? pos_above : pos_below;
             }
 
             std::vector<int> make_hist_match_table(std::vector<int> input_hist, std::vector<int> target_hist, int /*maxdiff*/)
