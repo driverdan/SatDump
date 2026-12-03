@@ -41,7 +41,11 @@ namespace satdump
 
                 virtual nlohmann::json getP() { return params; }
 
-                virtual void setP(nlohmann::json p) { params = p; }
+                virtual bool setP(nlohmann::json p)
+                {
+                    params = p;
+                    return false;
+                }
 
                 virtual bool render()
                 {

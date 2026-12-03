@@ -89,7 +89,10 @@ namespace satdump
                             sv[v.first] = *out;
 
                             if (nout == 1)
-                                n->internal->setP(sv);
+                            {
+                                if (n->internal->setP(sv))
+                                    n->updateIO();
+                            }
                             else
                                 logger->error("Error parsing expression for %s!", v.first.c_str());
                         }
@@ -178,7 +181,14 @@ namespace satdump
                     }
                 }
 
-                // Links need to be filtered in case some blocks are missing!
+                // The saved IO may not match what the block has with its loaded config
+                // (eg, an IO change the saved file missed). Missing nodes only have a
+                // placeholder block, so their saved IO is kept as-is.
+                for (auto &n : nodes)
+                    if (dynamic_cast<NodeMissing *>(n->internal.get()) == nullptr)
+                        n->updateIO();
+
+                // Links need to be filtered in case some blocks are missing, or IOs no longer exist!
                 std::vector<Link> tmp_links = j["links"];
 
                 for (auto &link : tmp_links)

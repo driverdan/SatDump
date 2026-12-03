@@ -26,10 +26,13 @@ namespace satdump
 
             nlohmann::json NodeInternal::getP() { return blk->get_cfg(); }
 
-            void NodeInternal::setP(nlohmann::json p)
+            bool NodeInternal::setP(nlohmann::json p)
             {
-                blk->set_cfg(p);
+                // RES_ERR is above RES_IOUPD, so the IO change must be tracked separately
+                bool io_changed = false;
+                blk->set_cfg_io(p, io_changed);
                 optdisp->update();
+                return io_changed;
             }
         } // namespace flowgraph
     } // namespace ndsp
