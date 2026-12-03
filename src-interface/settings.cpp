@@ -113,6 +113,9 @@ namespace satdump
 
         void render()
         {
+            // The widgets below change main_cfg, which scheduled tasks may be reading or saving (#638)
+            std::lock_guard<std::recursive_mutex> lock(satdump_cfg.mtx);
+
             if (ImGui::BeginChild("SettingsChild", {ImGui::GetContentRegionAvail().x, 600 * ui_scale}, 0, ImGuiWindowFlags_AlwaysVerticalScrollbar))
             {
                 ImGui::SeparatorText(_("Core Settings"));

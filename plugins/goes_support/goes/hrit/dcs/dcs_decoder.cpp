@@ -133,7 +133,15 @@ namespace goes
             // could be read from them: files that pass the checks below but from which no DCP can
             // be read must not be loaded at the next start, nor delay the next update (#635)
             logger->info("Updating PDTs and HADS data for DCS processing...");
-            std::vector<std::string> pdt_urls = satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["pdt_urls"];
+
+            // This runs on the task scheduler thread, so the config is only used under its mutex (#638)
+            std::vector<std::string> pdt_urls, hads_urls;
+            {
+                std::lock_guard<std::recursive_mutex> lock(satdump::satdump_cfg.mtx);
+                pdt_urls = satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["pdt_urls"].get<std::vector<std::string>>();
+                hads_urls = satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["hads_urls"].get<std::vector<std::string>>();
+            }
+
             for (std::string& pdt_url : pdt_urls)
             {
                 file_data = "";
@@ -160,7 +168,6 @@ namespace goes
             }
 
             this_success = false;
-            std::vector<std::string> hads_urls = satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["hads_urls"];
             for (std::string& hads_url : hads_urls)
             {
                 file_data = "";
@@ -201,8 +208,11 @@ namespace goes
                 std::filesystem::rename(pdt_path + ".new", pdt_path);
                 std::filesystem::rename(hads_path + ".new", hads_path);
 
-                satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["last_pdt_update"] = time(NULL);
-                satdump::satdump_cfg.saveUser();
+                {
+                    std::lock_guard<std::recursive_mutex> lock(satdump::satdump_cfg.mtx);
+                    satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["last_pdt_update"] = time(NULL);
+                    satdump::satdump_cfg.saveUser();
+                }
 
                 // The old list is freed once dcp_mtx is released
                 std::lock_guard<std::mutex> lock(dcp_mtx);
@@ -225,10 +235,16 @@ namespace goes
                 shef_codes = loadJsonFile(resources::getResourcePath("dcs/shef_codes.json"));
 
             loadDCPs();
-            if (satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["update_interval"] != -1)
-                satdump::taskScheduler->add_task("goes_dcp_updater", std::make_shared<DCPUpdateEvent>(),
-                    satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["last_pdt_update"].get<time_t>(),
-                    satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["update_interval"].get<time_t>());
+
+            // An update of another decoder may be recording last_pdt_update meanwhile
+            time_t last_update, update_interval;
+            {
+                std::lock_guard<std::recursive_mutex> lock(satdump::satdump_cfg.mtx);
+                last_update = satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["last_pdt_update"].get<time_t>();
+                update_interval = satdump::satdump_cfg.main_cfg["plugin_settings"]["goes_support"]["update_interval"].get<time_t>();
+            }
+            if (update_interval != -1)
+                satdump::taskScheduler->add_task("goes_dcp_updater", std::make_shared<DCPUpdateEvent>(), last_update, update_interval);
         }
 
         // This PDT line with each UTF-8 character in a single byte. The PDT is fixed width in

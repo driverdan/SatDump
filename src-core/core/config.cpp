@@ -124,6 +124,7 @@ namespace satdump
 
     void SatDumpConfigHandler::saveUser()
     {
+        std::lock_guard<std::recursive_mutex> lock(mtx);
         nlohmann::ordered_json diff_json = perform_json_diff(default_cfg, main_cfg); // Get diff between user settings and the master CFG
 
         try
