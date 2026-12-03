@@ -218,8 +218,9 @@ TEST_CASE("getProductHandlerForProduct dispatches through the event bus", "[hand
 // and every reader of a preset name uses get<std::string>(), which throws type_error.302.
 TEST_CASE("resources/instrument_cfgs: every file parses and every name is a string", "[handlers][product_handler][resources]")
 {
-    int files = 0, presets = 0;
-    for (auto &e : std::filesystem::recursive_directory_iterator(std::string(SATDUMP_TEST_SOURCE_DIR) + "/resources/instrument_cfgs"))
+    const std::filesystem::path cfg_dir = std::string(SATDUMP_TEST_SOURCE_DIR) + "/resources/instrument_cfgs";
+    int files = 0, commons = 0, presets = 0;
+    for (auto &e : std::filesystem::recursive_directory_iterator(cfg_dir))
     {
         if (!e.is_regular_file() || e.path().extension() != ".json")
             continue;
@@ -234,8 +235,11 @@ TEST_CASE("resources/instrument_cfgs: every file parses and every name is a stri
             CHECK(cfg["name"].is_string());
 
         // Common presets are only merged into the instruments they list
-        if (e.path().parent_path().string().find("common") != std::string::npos)
+        if (*std::filesystem::relative(e.path(), cfg_dir).begin() == "common")
+        {
             CHECK_NOTHROW(cfg["instruments"].get<std::vector<std::string>>());
+            commons++;
+        }
 
         if (!cfg.contains("presets"))
             continue;
@@ -251,5 +255,6 @@ TEST_CASE("resources/instrument_cfgs: every file parses and every name is a stri
     }
 
     CHECK(files > 50);
+    CHECK(commons > 10);
     CHECK(presets > 400);
 }
