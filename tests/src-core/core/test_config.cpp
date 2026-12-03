@@ -1,11 +1,14 @@
 #include "core/config.h"
 #include "helpers/guards.h"
 #include "helpers/temp_files.h"
+#include "helpers/wait.h"
 #include "nlohmann/json_utils.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <thread>
 
 // Every test uses its own SatDumpConfigHandler, never the global satdump::satdump_cfg. loadUser()
 // looks for ./settings.json first, so tests run from an empty temporary directory (restored after).
@@ -152,6 +155,33 @@ TEST_CASE("SatDumpConfigHandler saveUser without changes round-trips to the defa
     satdump::SatDumpConfigHandler reloaded;
     reloaded.load(env.defaults_file.string(), env.user.string());
     CHECK(reloaded.main_cfg == defaults());
+}
+
+// #638: scheduled tasks change and save the config away from the UI thread. saveUser() takes
+// mtx, so that it does not read main_cfg while a holder changes it, and a holder may call it.
+TEST_CASE("SatDumpConfigHandler saveUser waits for a holder of mtx", "[core][config]")
+{
+    ConfigEnv env;
+    satdump::SatDumpConfigHandler cfg;
+    cfg.load(env.defaults_file.string(), env.user.string());
+
+    std::unique_lock<std::recursive_mutex> lock(cfg.mtx);
+    cfg.main_cfg["user_interface"]["theme"]["value"] = "Light";
+
+    std::future<void> saved = std::async(std::launch::async, [&] { cfg.saveUser(); });
+    CHECK(saved.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
+    CHECK_FALSE(std::filesystem::exists(env.user / "settings.json"));
+
+    // The holder may save as well
+    cfg.main_cfg["user_interface"]["theme"]["value"] = "Mid";
+    cfg.saveUser();
+    CHECK(readJson(env.user / "settings.json")["user_interface"]["theme"]["value"] == "Mid");
+
+    cfg.main_cfg["user_interface"]["theme"]["value"] = "Last";
+    lock.unlock();
+    REQUIRE(saved.wait_for(test_helpers::kTimeout) == std::future_status::ready);
+    saved.get();
+    CHECK(readJson(env.user / "settings.json")["user_interface"]["theme"]["value"] == "Last");
 }
 
 TEST_CASE("SatDumpConfigHandler loadUser with malformed settings throws", "[core][config]")

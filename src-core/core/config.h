@@ -5,6 +5,7 @@
 #include "dll_export.h"
 #include "nlohmann/json.hpp"
 #include <functional>
+#include <mutex>
 
 namespace satdump
 {
@@ -28,6 +29,12 @@ namespace satdump
     public:                                                              // TODOREWORK make this private again
         nlohmann::ordered_json main_cfg;                                 // The actual config we should use, that includes user changes
         std::vector<config::PluginConfigHandler> plugin_config_handlers; // TODOREWORK handle UI rendering here!
+
+        // Held by code that changes main_cfg, or reads it, outside of the thread that owns it
+        // (the UI thread, or the main thread before it starts), e.g. the scheduled tasks, and by
+        // that thread while it changes main_cfg. saveUser() takes it. Recursive, so that a
+        // holder can call saveUser().
+        std::recursive_mutex mtx;
 
     public:                                 // TODOREWORK make private again asap!
         nlohmann::ordered_json default_cfg; // The main system-wide satdump_cfg.json

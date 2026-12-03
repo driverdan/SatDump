@@ -65,6 +65,7 @@ namespace style
             else
             {
                 logger->warn("Failed to load theme \"%s\". Will fall back to Dark", selected_theme.c_str());
+                std::lock_guard<std::recursive_mutex> lock(satdump::satdump_cfg.mtx);
                 satdump::satdump_cfg.main_cfg["user_interface"]["theme"]["value"] = selected_theme = "Dark";
                 satdump::satdump_cfg.saveUser();
             }

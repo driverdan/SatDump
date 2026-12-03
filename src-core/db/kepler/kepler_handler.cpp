@@ -89,8 +89,14 @@ namespace satdump
     void KeplerDBHandler::updateKeplerDatabase()
     {
         logger->info("Updating Keplers...");
-        std::vector<int> norads_to_fetch = satdump_cfg.main_cfg["kepler_settings"]["norads_to_fetch"].get<std::vector<int>>();
-        std::vector<std::string> urls_to_fetch = satdump_cfg.main_cfg["kepler_settings"]["urls_to_fetch"].get<std::vector<std::string>>();
+        // Runs on the task scheduler thread or a UI pool thread, so the config is only used under its mutex (#638)
+        std::vector<int> norads_to_fetch;
+        std::vector<std::string> urls_to_fetch;
+        {
+            std::lock_guard<std::recursive_mutex> lock(satdump_cfg.mtx);
+            norads_to_fetch = satdump_cfg.main_cfg["kepler_settings"]["norads_to_fetch"].get<std::vector<int>>();
+            urls_to_fetch = satdump_cfg.main_cfg["kepler_settings"]["urls_to_fetch"].get<std::vector<std::string>>();
+        }
 
         bool fetched_any = false;
 
