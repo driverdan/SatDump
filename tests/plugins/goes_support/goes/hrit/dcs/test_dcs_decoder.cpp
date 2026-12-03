@@ -534,8 +534,11 @@ TEST_CASE("updateDCPs() skips downloads that are not PDT or HADS files", "[plugi
         goes_cfg["pdt_urls"] = {url("pdts.txt")};
         goes_cfg["hads_urls"] = {url("hads.txt")};
 
+        // Declared before the lock, so that if a check throws the lock is released before the
+        // future's destructor waits for the update
+        std::future<void> updated;
         std::unique_lock<std::recursive_mutex> lock(satdump::satdump_cfg.mtx);
-        std::future<void> updated = std::async(std::launch::async, [] { DCPLoader::update(); });
+        updated = std::async(std::launch::async, [] { DCPLoader::update(); });
         CHECK(updated.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
         CHECK_FALSE(std::filesystem::exists(f.tmp.file("PDTS_COMPRESSED.txt.new")));
         CHECK_FALSE(std::filesystem::exists(f.tmp.file("PDTS_COMPRESSED.txt")));

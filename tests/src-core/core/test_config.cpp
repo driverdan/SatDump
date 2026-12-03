@@ -165,10 +165,13 @@ TEST_CASE("SatDumpConfigHandler saveUser waits for a holder of mtx", "[core][con
     satdump::SatDumpConfigHandler cfg;
     cfg.load(env.defaults_file.string(), env.user.string());
 
+    // Declared before the lock, so that if a check throws the lock is released before the
+    // future's destructor waits for the save
+    std::future<void> saved;
     std::unique_lock<std::recursive_mutex> lock(cfg.mtx);
     cfg.main_cfg["user_interface"]["theme"]["value"] = "Light";
 
-    std::future<void> saved = std::async(std::launch::async, [&] { cfg.saveUser(); });
+    saved = std::async(std::launch::async, [&] { cfg.saveUser(); });
     CHECK(saved.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
     CHECK_FALSE(std::filesystem::exists(env.user / "settings.json"));
 
