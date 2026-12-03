@@ -252,13 +252,67 @@ TEST_CASE("ndsp HilbertBlock applies buffer_size set while running", "[dsp][util
         CHECK(sizes[i] <= 300);
 }
 
-TEST_CASE("ndsp HilbertBlock rejects an even number of taps on start", "[dsp][utils][hilbert]")
+TEST_CASE("ndsp HilbertBlock rejects an even number of taps or fewer than 3", "[dsp][utils][hilbert]")
 {
-    // firdes::hilbert only accepts odd tap counts. This is the first init() of
-    // the block, so nothing was allocated for the taps yet and it is safe to destroy.
+    // firdes::hilbert only accepts odd tap counts. These used to be accepted, and
+    // init() then threw, from work() on the block thread when the block was running (#162).
+    // A single tap gives a zero gain in firdes::hilbert, and NaN output.
     HilbertBlock b;
-    b.set_cfg("ntaps", 64);
-    CHECK_THROWS_AS(b.start(), std::out_of_range);
+    for (int n : {64, 2, 1, 0, -1, -4})
+    {
+        INFO("ntaps = " << n);
+        CHECK(b.set_cfg("ntaps", n) == Block::RES_ERR);
+    }
+    CHECK(b.get_cfg("ntaps") == 65);
+    CHECK_FALSE(b.needs_reinit);
+    CHECK(b.set_cfg("ntaps", 3) == Block::RES_OK);
+    CHECK(b.get_cfg("ntaps") == 3);
+}
+
+TEST_CASE("ndsp HilbertBlock with 3 taps gives finite output", "[dsp][utils][hilbert]")
+{
+    auto b = std::make_shared<HilbertBlock>();
+    REQUIRE(b->set_cfg("ntaps", 3) == Block::RES_OK);
+    auto in = ndsp_test::randomFloats(500, 29);
+    auto r = ndsp_test::runSimple<float, complex_t>(b, in, 100);
+    REQUIRE(r.completed);
+    REQUIRE(r.out().size() == in.size());
+    size_t non_finite = 0;
+    for (auto &c : r.out())
+        if (!std::isfinite(c.real) || !std::isfinite(c.imag))
+            non_finite++;
+    CHECK(non_finite == 0);
+}
+
+TEST_CASE("ndsp HilbertBlock keeps running after an even number of taps is rejected", "[dsp][utils][hilbert]")
+{
+    auto in1 = ndsp_test::randomFloats(2000, 27);
+    auto in2 = ndsp_test::randomFloats(2500, 28);
+
+    auto b = std::make_shared<HilbertBlock>();
+    auto in = std::make_shared<DSPStream>(4);
+    b->set_input({"in", DSP_SAMPLE_TYPE_F32, in}, 0);
+    ndsp_test::Collector<complex_t> col(b->get_output(0, 4).fifo);
+    b->start();
+
+    ndsp_test::pushSamples(*in, in1);
+    CHECK(col.waitFor(in1.size()));
+    CHECK(b->set_cfg("ntaps", 64) == Block::RES_ERR);
+    ndsp_test::pushSamples(*in, in2);
+    CHECK(col.waitFor(in1.size() + in2.size()));
+    ndsp_test::pushTerminator(*in);
+    CHECK(ndsp_test::stopBlock(b));
+    col.finish();
+
+    // Same output as a block that never saw the change
+    std::vector<float> all(in1);
+    all.insert(all.end(), in2.begin(), in2.end());
+    auto ref = std::make_shared<HilbertBlock>();
+    auto r_ref = ndsp_test::runSimple<float, complex_t>(ref, all, 1000);
+    REQUIRE(r_ref.completed);
+    auto out = col.data();
+    REQUIRE(out.size() == all.size());
+    CHECK(ndsp_test::maxAbsDiff(out, r_ref.out()) < 1e-6);
 }
 
 ///////////////////////////////////////////////////////////////////////////////

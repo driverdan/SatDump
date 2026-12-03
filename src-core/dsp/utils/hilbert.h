@@ -84,7 +84,14 @@ namespace satdump
             cfg_res_t set_cfg(std::string key, nlohmann::json v)
             {
                 if (key == "ntaps")
-                    set_param(p_ntaps, v.get<int>());
+                {
+                    // firdes::hilbert() throws for an even count, from work() if the block runs,
+                    // and its gain is 0 with a single tap, so every output would be NaN
+                    int nt = v.get<int>();
+                    if (nt < 3 || nt % 2 == 0)
+                        return RES_ERR;
+                    set_param(p_ntaps, nt);
+                }
                 else if (key == "buffer_size")
                 {
                     // work() processes the input buffer_size samples at a time
