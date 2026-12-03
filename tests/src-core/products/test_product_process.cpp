@@ -103,3 +103,31 @@ TEST_CASE("process_product_with_handler fails on a product without a handler", "
     // A real setup failure must stay visible to the caller
     CHECK_THROWS_AS(satdump::products::process_product_with_handler(prod, out.str()), satdump::satdump_exception_t);
 }
+
+// Bug #483: the TUBIN presets had numeric names, so the "211" autogen composite threw type_error.302
+// in ImageProductHandler::setConfig and was never generated.
+TEST_CASE("process_product_with_handler generates the shipped TUBIN autogen composite", "[products][product_process]")
+{
+    ResourcesEnv env;
+    ConfigGuard cfg;
+    TempDir out("products_process_out");
+    setOutputConfig(out.str());
+    env.write("instrument_cfgs/tubin_vis.json", readFile(std::string(SATDUMP_TEST_SOURCE_DIR) + "/resources/instrument_cfgs/tubin_vis.json"));
+
+    auto prod = std::make_shared<ImageProduct>();
+    prod->instrument_name = "tubin_vis";
+    for (int c = 1; c <= 3; c++)
+    {
+        ImageProduct::ImageHolder h;
+        h.abs_index = c - 1;
+        h.channel_name = std::to_string(c);
+        h.filename = "TUBIN-" + h.channel_name;
+        h.image = satdump::image::Image(8, 20, 10, 1);
+        h.image.fill(50 * c);
+        h.bit_depth = 8;
+        prod->images.push_back(h);
+    }
+
+    REQUIRE_NOTHROW(satdump::products::process_product_with_handler(prod, out.str()));
+    CHECK(std::filesystem::exists(out.file("211.png")));
+}

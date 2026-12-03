@@ -1,8 +1,10 @@
 #include "core/exception.h"
 #include "handlers/product/product_handler.h"
+#include "nlohmann/json_utils.h"
 #include "pipeline/pipeline_test_helpers.h"
 #include "utils/time.h"
 #include <catch2/catch_test_macros.hpp>
+#include <filesystem>
 
 using namespace pipeline_test;
 using satdump::handlers::ProductHandler;
@@ -210,4 +212,44 @@ TEST_CASE("getProductHandlerForProduct dispatches through the event bus", "[hand
 
     auto other = makeProduct("unit_instr_nocfg", "unit_other_type");
     CHECK_THROWS_AS(satdump::handlers::getProductHandlerForProduct(other), satdump::satdump_exception_t);
+}
+
+// Bug #483: resources/instrument_cfgs/tubin_vis.json and ocm_oc2.json had numeric preset names (e.g. 211),
+// and every reader of a preset name uses get<std::string>(), which throws type_error.302.
+TEST_CASE("resources/instrument_cfgs: every file parses and every name is a string", "[handlers][product_handler][resources]")
+{
+    int files = 0, presets = 0;
+    for (auto &e : std::filesystem::recursive_directory_iterator(std::string(SATDUMP_TEST_SOURCE_DIR) + "/resources/instrument_cfgs"))
+    {
+        if (!e.is_regular_file() || e.path().extension() != ".json")
+            continue;
+        files++;
+
+        INFO(e.path().string());
+        nlohmann::ordered_json cfg;
+        REQUIRE_NOTHROW(cfg = loadJsonFile(e.path().string()));
+        REQUIRE(cfg.is_object());
+
+        if (cfg.contains("name"))
+            CHECK(cfg["name"].is_string());
+
+        // Common presets are only merged into the instruments they list
+        if (e.path().parent_path().string().find("common") != std::string::npos)
+            CHECK_NOTHROW(cfg["instruments"].get<std::vector<std::string>>());
+
+        if (!cfg.contains("presets"))
+            continue;
+        REQUIRE(cfg["presets"].is_array());
+        for (auto &p : cfg["presets"])
+        {
+            INFO(p.dump());
+            REQUIRE(p.is_object());
+            REQUIRE(p.contains("name"));
+            CHECK(p["name"].is_string());
+            presets++;
+        }
+    }
+
+    CHECK(files > 50);
+    CHECK(presets > 400);
 }
