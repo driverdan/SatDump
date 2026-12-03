@@ -181,14 +181,9 @@ namespace satdump
                     }
                 }
 
-                // The saved IO may not match what the block has with its loaded config
-                // (eg, an IO change the saved file missed). Missing nodes only have a
-                // placeholder block, so their saved IO is kept as-is.
-                for (auto &n : nodes)
-                    if (dynamic_cast<NodeMissing *>(n->internal.get()) == nullptr)
-                        n->updateIO();
-
-                // Links need to be filtered in case some blocks are missing, or IOs no longer exist!
+                // Links need to be filtered in case some blocks are missing! This is done against
+                // the saved IO, before it is reconciled below, so a pin added then can't pick up
+                // a link to an id no node has.
                 std::vector<Link> tmp_links = j["links"];
 
                 for (auto &link : tmp_links)
@@ -209,7 +204,17 @@ namespace satdump
                         links.push_back(link);
                 }
 
-                // Update node IOs to reflect the proper types on links
+                // The saved IO may not match what the block has with its loaded config
+                // (eg, an IO change the saved file missed). Links are loaded already, so
+                // updateIO removes the ones to pins that no longer exist, before another
+                // node can reuse their id. Missing nodes only have a placeholder block,
+                // so their saved IO is kept as-is.
+                for (auto &n : nodes)
+                    if (dynamic_cast<NodeMissing *>(n->internal.get()) == nullptr)
+                        n->updateIO();
+
+                // Update node IOs to reflect the proper types on links (reconciled nodes
+                // already have them, this matters for missing nodes)
                 for (auto &n : nodes)
                 {
                     size_t ic = 0, oc = 0;

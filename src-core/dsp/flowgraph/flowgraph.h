@@ -138,10 +138,16 @@ namespace satdump
                         std::vector<InOut> new_io;
                         auto inputs = internal->blk->get_inputs();
                         for (size_t i = 0; i < inputs.size(); i++)
-                            new_io.push_back({i < old_in.size() ? old_in[i] : _f->getNewNodeIOID(&new_io), inputs[i].name, false, inputs[i].type});
+                        {
+                            int id = i < old_in.size() ? old_in[i] : _f->getNewNodeIOID(&new_io);
+                            new_io.push_back({id, inputs[i].name, false, inputs[i].type});
+                        }
                         auto outputs = internal->blk->get_outputs();
                         for (size_t i = 0; i < outputs.size(); i++)
-                            new_io.push_back({i < old_out.size() ? old_out[i] : _f->getNewNodeIOID(&new_io), outputs[i].name, true, outputs[i].type});
+                        {
+                            int id = i < old_out.size() ? old_out[i] : _f->getNewNodeIOID(&new_io);
+                            new_io.push_back({id, outputs[i].name, true, outputs[i].type});
+                        }
 
                         std::vector<int> removed;
                         for (size_t i = inputs.size(); i < old_in.size(); i++)
@@ -151,8 +157,10 @@ namespace satdump
 
                         node_io = new_io;
 
+                        // Remove links to IOs that no longer exist
                         auto is_removed = [&removed](int id) { return std::find(removed.begin(), removed.end(), id) != removed.end(); };
-                        _f->links.erase(std::remove_if(_f->links.begin(), _f->links.end(), [&is_removed](const Link &l) { return is_removed(l.start) || is_removed(l.end); }), _f->links.end());
+                        auto to_remove = [&is_removed](const Link &l) { return is_removed(l.start) || is_removed(l.end); };
+                        _f->links.erase(std::remove_if(_f->links.begin(), _f->links.end(), to_remove), _f->links.end());
                     }
 
                 public:
