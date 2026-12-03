@@ -62,3 +62,22 @@ TEST_CASE("image::histogram::make_hist_match_table zero matches fall back to ide
     std::vector<int> table = hist::make_hist_match_table(input, target, 0);
     CHECK(table == std::vector<int>{0, 1, 2});
 }
+
+TEST_CASE("image::histogram::make_hist_match_table falls back to lower values when none is higher", "[image][histogram_utils]")
+{
+    // Input cumulative counts above every target value (more pixels in the input than the target):
+    // the largest lower value is used. This used to recurse without bound (#145).
+    std::vector<int> input = {0, 3, 50, 100};
+    std::vector<int> target = {0, 2, 4, 4};
+    std::vector<int> table = hist::make_hist_match_table(input, target, 0);
+    CHECK(table == std::vector<int>{0, 2, 2, 2});
+}
+
+TEST_CASE("image::histogram::make_hist_match_table finds a higher value across a large gap", "[image][histogram_utils]")
+{
+    // The next higher target value is far away: the smallest higher value is still used
+    std::vector<int> input = {0, 1, 2};
+    std::vector<int> target = {0, 1000000, 2000000};
+    std::vector<int> table = hist::make_hist_match_table(input, target, 0);
+    CHECK(table == std::vector<int>{0, 1, 1});
+}
