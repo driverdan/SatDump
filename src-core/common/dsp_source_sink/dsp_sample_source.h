@@ -29,7 +29,9 @@ namespace dsp
     public:
         std::shared_ptr<dsp::stream<complex_t>> output_stream;
         nlohmann::json d_settings;
-        uint64_t d_frequency;
+        // Atomic as it is set and read from other threads than the one running the source
+        // (eg, the autotrack scheduler and its web API)
+        std::atomic<uint64_t> d_frequency{0};
         std::string d_sdr_id;
 
     protected:

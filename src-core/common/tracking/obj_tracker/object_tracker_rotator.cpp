@@ -16,6 +16,10 @@ namespace satdump
     {
         while (rotatorth_should_run)
         {
+            // The lock is not held while sleeping, so that getStatus() and the setters do not
+            // wait for a whole update period
+            uint64_t sleep_ms = 100;
+
             rotator_handler_mtx.lock();
             if (rotator_handler && rotator_handler->is_connected())
             {
@@ -28,6 +32,8 @@ namespace satdump
                 {
                     if (rotator_tracking)
                     {
+                        // The position and next pass are written by backend_run()
+                        general_mutex.lock();
                         if (sat_current_pos.el > 0)
                         {
                             if (!rotator_rounding)
@@ -63,6 +69,7 @@ namespace satdump
                             rot_current_req_pos.az = sat_next_aos_pos.az;
                             rot_current_req_pos.el = sat_next_aos_pos.el;
                         }
+                        general_mutex.unlock();
                     }
 
                     // if (rot_current_req_pos.el < 0)
@@ -80,15 +87,11 @@ namespace satdump
                     }
                 }
 
-                std::this_thread::sleep_for(std::chrono::milliseconds(uint64_t(rotator_update_period * 1e3)));
-            }
-            else
-            {
-                rotator_handler_mtx.unlock();
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                rotator_handler_mtx.lock();
+                sleep_ms = uint64_t(rotator_update_period * 1e3);
             }
             rotator_handler_mtx.unlock();
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(sleep_ms));
         }
     }
 
@@ -260,6 +263,9 @@ namespace satdump
 
     nlohmann::json ObjectTracker::getRotatorConfig()
     {
+        // meridian_flip_correction is also read by updateNextPass(), under general_mutex
+        std::lock_guard<std::mutex> lock_rot(rotator_handler_mtx);
+        std::lock_guard<std::mutex> lock_gen(general_mutex);
         nlohmann::json v;
         v["update_period"] = rotator_update_period;
         v["park_while_idle"] = rotator_park_while_idle;
@@ -276,6 +282,9 @@ namespace satdump
 
     void ObjectTracker::setRotatorConfig(nlohmann::json v)
     {
+        // meridian_flip_correction is also read by updateNextPass(), under general_mutex
+        std::lock_guard<std::mutex> lock_rot(rotator_handler_mtx);
+        std::lock_guard<std::mutex> lock_gen(general_mutex);
         rotator_update_period = getValueOrDefault(v["update_period"], rotator_update_period);
         rotator_park_while_idle = getValueOrDefault(v["park_while_idle"], rotator_park_while_idle);
         rotator_park_position = getValueOrDefault(v["park_position"], rotator_park_position);
