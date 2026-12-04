@@ -139,6 +139,35 @@ TEST_CASE("ndsp Flowgraph render deletes and disables the selected node", "[dsp]
     CHECK(env.ctx.lastVertexCount() > 0);
 }
 
+TEST_CASE("ndsp Flowgraph render deletes every link of a deleted node's output", "[dsp][flowgraph][render]")
+{
+    RenderEnv env;
+    Flowgraph fg;
+    makeChain(fg, true);
+
+    // The source output feeds both the multiply const and the sink, and the multiply const
+    // output is not linked
+    nlohmann::json j = fg.getJSON();
+    int src_out = j["nodes"][0]["io"][0]["id"];
+    int sink_in = j["nodes"][2]["io"][0]["id"];
+    j["links"].push_back({{"id", 1}, {"start", src_out}, {"end", sink_in}});
+    fg.setJSON(j);
+    REQUIRE(fg.getJSON()["links"].size() == 2);
+
+    auto draw = env.drawer(fg);
+    env.ctx.frames(2, draw);
+
+    const int src_id = fg.getJSON()["nodes"][0]["id"];
+    ImVec2 title = ImNodes::GetNodeScreenSpacePos(src_id) + ImVec2(10, 5);
+    env.ctx.click(title, draw);
+    REQUIRE(ImNodes::NumSelectedNodes() == 1);
+
+    env.ctx.pressKey(ImGuiKey_Delete, draw);
+    j = fg.getJSON();
+    CHECK(j["nodes"][src_id].is_null());
+    CHECK(j["links"].empty());
+}
+
 #ifndef _MSC_VER
 TEST_CASE("ndsp Flowgraph render creates a link dragged from an output to an input", "[dsp][flowgraph][render]")
 {
