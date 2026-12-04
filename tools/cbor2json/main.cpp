@@ -1,4 +1,6 @@
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include "nlohmann/json.hpp"
 #include "nlohmann/json_utils.h"
 
@@ -12,14 +14,13 @@ int main(int argc, char *argv[])
         // Read file
         std::vector<uint8_t> cbor_data;
         std::ifstream in_file(argv[1], std::ios::binary);
-        while (!in_file.eof())
+        if (!in_file.is_open() || std::filesystem::is_directory(argv[1]))
         {
-            uint8_t b;
-            in_file.read((char *)&b, 1);
-            cbor_data.push_back(b);
+            printf("Couldn't open %s\n", argv[1]);
+            return 1;
         }
+        cbor_data.assign(std::istreambuf_iterator<char>(in_file), std::istreambuf_iterator<char>());
         in_file.close();
-        cbor_data.pop_back();
         nlohmann::json contents = nlohmann::json::from_cbor(cbor_data);
 
         std::ofstream output_file(argv[2], std::ios::binary);
