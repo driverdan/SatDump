@@ -267,8 +267,8 @@ namespace
 {
     const double kAudioIn = 48000, kAudioOut = 16000;
 
-    // The selector stops at the first terminator it sees, on any of its inputs, so wait
-    // for most of the output before terminating, or the tail may be dropped
+    // Terminated right after the input is queued : the output must still be complete, as only
+    // the terminator of the active branch ends it, not those of the idle ones
     std::vector<float> runAudio(const std::string &mode, const std::vector<complex_t> &in)
     {
         auto demod = std::make_shared<AudioDemodHierBlock>();
@@ -277,8 +277,8 @@ namespace
         REQUIRE(demod->set_cfg("mode", mode) == Block::RES_OK);
         ndsp_sig_test::RunOptions opt;
         opt.chunk = 4096;
-        size_t expect = (size_t)(0.9 * in.size() * kAudioOut / kAudioIn);
-        opt.before_terminate = [expect](const std::function<size_t(size_t)> &count) { ndsp_sig_test::waitForCount(count, 0, expect); };
+        // The filters keep a few hundred samples back
+        size_t expect = (size_t)(0.97 * in.size() * kAudioOut / kAudioIn);
         auto r = ndsp_sig_test::runBlock<complex_t, float>(demod, in, opt);
         REQUIRE(r.completed);
         REQUIRE(r.output().size() >= expect);
