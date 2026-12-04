@@ -6,6 +6,7 @@
 #include "imgui/imgui.h"
 #include "imgui/imnodes/imnodes.h"
 #include "utils/string.h"
+#include <algorithm>
 #include <mutex>
 
 namespace satdump
@@ -268,12 +269,10 @@ namespace satdump
                                 if (iter == nodes.end())
                                     continue;
 
+                                // An output can feed several inputs, so remove every link of each pin
                                 for (auto &linkid : iter->get()->node_io)
-                                {
-                                    auto liter = std::find_if(links.begin(), links.end(), [linkid](const Link &link) -> bool { return link.start == linkid.id || link.end == linkid.id; });
-                                    if (liter != links.end())
-                                        links.erase(liter);
-                                }
+                                    links.erase(std::remove_if(links.begin(), links.end(), [linkid](const Link &link) -> bool { return link.start == linkid.id || link.end == linkid.id; }),
+                                                links.end());
 
                                 nodes.erase(iter);
                             }
