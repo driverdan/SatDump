@@ -2,7 +2,7 @@
     "name": "TUBIN",
     "presets": [
         {
-            "name": 211,
+            "name": "211",
             "expression": "ch2, ch1, ch1",
             "image": {
                 "filters": [
@@ -17,7 +17,7 @@
             "autogen": true
         },
         {
-            "name": 231,
+            "name": "231",
             "expression": "ch2, ch3, ch1",
             "image": {
                 "filters": [
@@ -31,7 +31,7 @@
             }
         },
         {
-            "name": 321,
+            "name": "321",
             "expression": "ch3, ch2, ch1",
             "image": {
                 "filters": [
