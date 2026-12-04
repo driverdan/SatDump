@@ -10,7 +10,7 @@ namespace satdump
 
         // Both locks are taken one after the other, never together, so this cannot deadlock
         // with rotatorth_run(), which takes general_mutex while it holds rotator_handler_mtx.
-        // Neither is held while the rotator handler is called, so this does not wait for it.
+        // Neither is held while the rotator thread calls the handler, so this does not wait for it.
         {
             std::lock_guard<std::mutex> lock(general_mutex);
 
@@ -120,18 +120,18 @@ namespace satdump
             img.draw_circle(point_x, point_y, 5, color_red, true);
         }
 
-        std::shared_ptr<rotator::RotatorHandler> rot;
-        bool rot_engaged;
+        // The handler itself is only called by the rotator thread
+        bool rot_connected, rot_engaged;
         SatAzEl rot_pos, rot_req_pos;
         {
             std::lock_guard<std::mutex> lock(rotator_handler_mtx);
-            rot = rotator_handler;
+            rot_connected = rotator_handler && rotator_connected;
             rot_engaged = rotator_engaged;
             rot_pos = rot_current_pos;
             rot_req_pos = rot_current_req_pos;
         }
 
-        if (rot && rot->is_connected())
+        if (rot_connected)
         {
             {
                 float point_x = plot_size / 2;

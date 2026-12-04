@@ -4,6 +4,7 @@
 #include "logger.h"
 #include "common/tracking/tle.h"
 #include <cfloat>
+#include <cmath>
 #include "imgui/imgui.h"
 #include "core/style.h"
 #include "utils/time.h"
@@ -16,10 +17,12 @@ namespace satdump
     {
         while (rotatorth_should_run)
         {
-            // rotator_handler_mtx is never held while sleeping or while the handler is called
-            // (eg, get_pos() and set_pos() wait for rotctld's answer), so that getStatus() and
-            // the setters do not wait for a rotator that stopped answering. The copy of the
-            // handler keeps it alive if setRotator() replaces it during a call.
+            // This thread is the only one calling the handler (handlers such as RotctlHandler
+            // are not thread-safe), and rotator_handler_mtx is never held while sleeping or
+            // while the handler is called (eg, get_pos() and set_pos() wait for rotctld's
+            // answer), so that getStatus() and the setters do not wait for a rotator that
+            // stopped answering. The copy of the handler keeps it alive if setRotator()
+            // replaces it during a call; what was read from a replaced handler is dropped.
             uint64_t sleep_ms = 100;
 
             std::shared_ptr<rotator::RotatorHandler> rot;
@@ -28,7 +31,14 @@ namespace satdump
                 rot = rotator_handler;
             }
 
-            if (rot && rot->is_connected())
+            bool connected = rot && rot->is_connected();
+            {
+                std::lock_guard<std::mutex> lock(rotator_handler_mtx);
+                if (rot == rotator_handler)
+                    rotator_connected = connected;
+            }
+
+            if (connected)
             {
                 // logger->info("Rot update!");
 
@@ -42,6 +52,9 @@ namespace satdump
                 std::function<void(double, double)> target_callback;
                 {
                     std::lock_guard<std::mutex> lock(rotator_handler_mtx);
+                    if (rot != rotator_handler)
+                        continue; // Replaced by setRotator() during get_pos()
+
                     if (pos_ok)
                         rot_current_pos = pos;
 
@@ -104,8 +117,20 @@ namespace satdump
                 if (engaged)
                 {
                     if (needs_move)
-                        if (rot->set_pos(req_pos.az, req_pos.el) != rotator::ROT_ERROR_OK)
+                    {
+                        // Do not move a rotator that was disengaged or replaced since the
+                        // position was computed. It is then sent again on the next move.
+                        bool still_current;
+                        {
+                            std::lock_guard<std::mutex> lock(rotator_handler_mtx);
+                            still_current = rot == rotator_handler && rotator_engaged;
+                            if (!still_current)
+                                rot_current_reqlast_pos.az = rot_current_reqlast_pos.el = NAN;
+                        }
+
+                        if (still_current && rot->set_pos(req_pos.az, req_pos.el) != rotator::ROT_ERROR_OK)
                             logger->error("Error setting rotator position %f %f!", req_pos.az, req_pos.el);
+                    }
 
                     // Called from this thread, with no lock held
                     if (target_callback)

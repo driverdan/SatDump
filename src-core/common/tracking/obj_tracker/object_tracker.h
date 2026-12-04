@@ -38,8 +38,8 @@ namespace satdump
         // Outside of the GUI, the object being tracked, its elements, position and next pass
         // (everything the backend thread computes) are read or written under general_mutex,
         // and the rotator state (rotator_*, rot_*) under rotator_handler_mtx. If both are
-        // needed, rotator_handler_mtx is taken first. Neither is held while the rotator
-        // handler is called. The ImGui render*() functions are not covered yet: they still
+        // needed, rotator_handler_mtx is taken first. Only the rotator thread calls the
+        // rotator handler, with neither held. The ImGui render*() functions are not covered yet: they still
         // read and write this state without a lock.
         TrackingMode tracking_mode = TRACKING_NONE;
         bool has_tle = false, is_gui;
@@ -139,6 +139,8 @@ namespace satdump
 
         std::mutex rotator_handler_mtx;
         std::shared_ptr<rotator::RotatorHandler> rotator_handler;
+        // Last is_connected() of rotator_handler, as read by the rotator thread
+        bool rotator_connected = false;
 
         double rotator_update_period = 1;
         bool rotator_park_while_idle = false;

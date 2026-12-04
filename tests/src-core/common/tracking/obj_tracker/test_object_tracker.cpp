@@ -225,3 +225,65 @@ TEST_CASE("ObjectTracker status does not wait for a stalled rotator", "[common][
     CHECK(status["rotator_engaged"] == true);
     CHECK(img.width() == 64);
 }
+
+namespace
+{
+    // Like RotctlHandler, not thread-safe: get_pos() and set_pos() change what is_connected()
+    // reads, with no lock
+    class UnsafeRotator : public rotator::RotatorHandler
+    {
+    public:
+        int calls = 0;
+        std::atomic<int> pos_calls{0};
+
+        std::string get_id() { return "unit_unsafe_rotator"; }
+        void set_settings(nlohmann::json) {}
+        nlohmann::json get_settings() { return {}; }
+        rotator::rotator_status_t get_pos(float *az, float *el)
+        {
+            calls++;
+            pos_calls++;
+            *az = 10;
+            *el = 20;
+            return rotator::ROT_ERROR_OK;
+        }
+        rotator::rotator_status_t set_pos(float, float)
+        {
+            calls++;
+            return rotator::ROT_ERROR_OK;
+        }
+        void render() {}
+        bool is_connected() { return calls >= 0; }
+        void connect() {}
+        void disconnect() {}
+    };
+} // namespace
+
+// Only the rotator thread may call the handler: the polar plot and status, read from the web
+// handlers' threads, use what it last read. A ThreadSanitizer build checks this.
+TEST_CASE("ObjectTracker only calls the rotator handler from its rotator thread", "[common][tracking][obj_tracker]")
+{
+    test_helpers::EventBusGuard bus;
+    test_helpers::KeplerDbFixture keplers;
+    keplers.add(polarSatellite());
+    satdump::db_keplers->all_ = {keplers.stored(NORAD)};
+
+    auto rot = std::make_shared<UnsafeRotator>();
+
+    satdump::ObjectTracker tracker;
+    tracker.setRotatorConfig({{"update_period", 0.001}});
+    tracker.setObject(satdump::ObjectTracker::TRACKING_SATELLITE, NORAD);
+    tracker.setRotator(rot);
+    tracker.setRotatorEngaged(true);
+    tracker.setRotatorTracking(true);
+
+    bool read = test_helpers::waitUntil(
+        [&]()
+        {
+            image::Image img = tracker.getPolarPlotImg(64);
+            nlohmann::json status = tracker.getStatus();
+            return rot->pos_calls > 20 && status["rot_current_pos"]["el"].get<float>() == 20 && img.width() == 64;
+        },
+        test_helpers::kTimeout, std::chrono::milliseconds(1));
+    CHECK(read);
+}
