@@ -110,6 +110,7 @@ namespace satdump
     {
         rotator_handler_mtx.lock();
         rotator_handler = rot;
+        rotator_connected = false; // Until the rotator thread checks the new handler
         rotator_handler_mtx.unlock();
     }
 

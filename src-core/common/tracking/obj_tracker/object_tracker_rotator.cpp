@@ -4,6 +4,7 @@
 #include "logger.h"
 #include "common/tracking/tle.h"
 #include <cfloat>
+#include <cmath>
 #include "imgui/imgui.h"
 #include "core/style.h"
 #include "utils/time.h"
@@ -16,79 +17,128 @@ namespace satdump
     {
         while (rotatorth_should_run)
         {
-            rotator_handler_mtx.lock();
-            if (rotator_handler && rotator_handler->is_connected())
+            // This thread is the only one calling the handler (handlers such as RotctlHandler
+            // are not thread-safe), and rotator_handler_mtx is never held while sleeping or
+            // while the handler is called (eg, get_pos() and set_pos() wait for rotctld's
+            // answer), so that getStatus() and the setters do not wait for a rotator that
+            // stopped answering. The copy of the handler keeps it alive if setRotator()
+            // replaces it during a call; what was read from a replaced handler is dropped.
+            uint64_t sleep_ms = 100;
+
+            std::shared_ptr<rotator::RotatorHandler> rot;
+            {
+                std::lock_guard<std::mutex> lock(rotator_handler_mtx);
+                rot = rotator_handler;
+            }
+
+            bool connected = rot && rot->is_connected();
+            {
+                std::lock_guard<std::mutex> lock(rotator_handler_mtx);
+                if (rot == rotator_handler)
+                    rotator_connected = connected;
+            }
+
+            if (connected)
             {
                 // logger->info("Rot update!");
 
-                if (rotator_handler->get_pos(&rot_current_pos.az, &rot_current_pos.el) != rotator::ROT_ERROR_OK)
+                SatAzEl pos;
+                bool pos_ok = rot->get_pos(&pos.az, &pos.el) == rotator::ROT_ERROR_OK;
+                if (!pos_ok)
                     logger->error("Error getting rotator position!");
 
-                if (rotator_engaged)
+                bool engaged = false, needs_move = false;
+                SatAzEl req_pos;
+                std::function<void(double, double)> target_callback;
                 {
-                    if (rotator_tracking)
+                    std::lock_guard<std::mutex> lock(rotator_handler_mtx);
+                    if (rot != rotator_handler)
+                        continue; // Replaced by setRotator() during get_pos()
+
+                    if (pos_ok)
+                        rot_current_pos = pos;
+
+                    engaged = rotator_engaged;
+                    if (rotator_engaged)
                     {
-                        if (sat_current_pos.el > 0)
+                        if (rotator_tracking)
                         {
-                            if (!rotator_rounding)
+                            // The position and next pass are written by backend_run()
+                            std::lock_guard<std::mutex> lock_gen(general_mutex);
+                            if (sat_current_pos.el > 0)
                             {
-                                rot_current_req_pos.az = sat_current_pos.az;
-                                rot_current_req_pos.el = sat_current_pos.el;
+                                if (!rotator_rounding)
+                                {
+                                    rot_current_req_pos.az = sat_current_pos.az;
+                                    rot_current_req_pos.el = sat_current_pos.el;
+                                }
+                                else
+                                {
+                                    rot_current_req_pos.az = (round(sat_current_pos.az * rotator_decimal_multiplier)) / rotator_decimal_multiplier;
+                                    rot_current_req_pos.el = (round(sat_current_pos.el * rotator_decimal_multiplier)) / rotator_decimal_multiplier;
+                                }
+                                if (meridian_flip_correction)
+                                    rot_current_req_pos.az = correctRotatorAzimuth(sat_current_pos.az);
+                            }
+                            else if (rotator_park_while_idle)
+                            {
+                                if (getTime() + rotator_unpark_at_minus > next_aos_time)
+                                {
+                                    rot_current_req_pos.az = sat_next_aos_pos.az;
+                                    rot_current_req_pos.el = sat_next_aos_pos.el;
+                                    if (meridian_flip_correction)
+                                        rot_current_req_pos.az = correctRotatorAzimuth(sat_next_aos_pos.az);
+                                }
+                                else
+                                {
+                                    rot_current_req_pos.az = rotator_park_position.az;
+                                    rot_current_req_pos.el = rotator_park_position.el;
+                                }
                             }
                             else
-                            {
-                                rot_current_req_pos.az = (round(sat_current_pos.az * rotator_decimal_multiplier)) / rotator_decimal_multiplier;
-                                rot_current_req_pos.el = (round(sat_current_pos.el * rotator_decimal_multiplier)) / rotator_decimal_multiplier;
-                            }
-                            if (meridian_flip_correction)
-                                rot_current_req_pos.az = correctRotatorAzimuth(sat_current_pos.az);
-                        }
-                        else if (rotator_park_while_idle)
-                        {
-                            if (getTime() + rotator_unpark_at_minus > next_aos_time)
                             {
                                 rot_current_req_pos.az = sat_next_aos_pos.az;
                                 rot_current_req_pos.el = sat_next_aos_pos.el;
-                                if (meridian_flip_correction)
-                                    rot_current_req_pos.az = correctRotatorAzimuth(sat_next_aos_pos.az);
-                            }
-                            else
-                            {
-                                rot_current_req_pos.az = rotator_park_position.az;
-                                rot_current_req_pos.el = rotator_park_position.el;
                             }
                         }
-                        else
-                        {
-                            rot_current_req_pos.az = sat_next_aos_pos.az;
-                            rot_current_req_pos.el = sat_next_aos_pos.el;
-                        }
+
+                        // if (rot_current_req_pos.el < 0)
+                        //     rot_current_req_pos.el = 0;
+
+                        needs_move = rot_current_reqlast_pos.az != rot_current_req_pos.az || rot_current_reqlast_pos.el != rot_current_req_pos.el;
+                        req_pos = rot_current_req_pos;
+                        rot_current_reqlast_pos = rot_current_req_pos;
+                        target_callback = rotator_target_pos_updated_callback;
                     }
 
-                    // if (rot_current_req_pos.el < 0)
-                    //     rot_current_req_pos.el = 0;
-
-                    if (rot_current_reqlast_pos.az != rot_current_req_pos.az || rot_current_reqlast_pos.el != rot_current_req_pos.el)
-                        if (rotator_handler->set_pos(rot_current_req_pos.az, rot_current_req_pos.el) != rotator::ROT_ERROR_OK)
-                            logger->error("Error setting rotator position %f %f!", rot_current_req_pos.az, rot_current_req_pos.el);
-
-                    rot_current_reqlast_pos.az = rot_current_req_pos.az;
-                    rot_current_reqlast_pos.el = rot_current_req_pos.el;
-
-                    if(rotator_target_pos_updated_callback) {
-                        rotator_target_pos_updated_callback(rot_current_req_pos.az, rot_current_req_pos.el);
-                    }
+                    sleep_ms = uint64_t(rotator_update_period * 1e3);
                 }
 
-                std::this_thread::sleep_for(std::chrono::milliseconds(uint64_t(rotator_update_period * 1e3)));
+                if (engaged)
+                {
+                    if (needs_move)
+                    {
+                        // Do not move a rotator that was disengaged or replaced since the
+                        // position was computed. It is then sent again on the next move.
+                        bool still_current;
+                        {
+                            std::lock_guard<std::mutex> lock(rotator_handler_mtx);
+                            still_current = rot == rotator_handler && rotator_engaged;
+                            if (!still_current)
+                                rot_current_reqlast_pos.az = rot_current_reqlast_pos.el = NAN;
+                        }
+
+                        if (still_current && rot->set_pos(req_pos.az, req_pos.el) != rotator::ROT_ERROR_OK)
+                            logger->error("Error setting rotator position %f %f!", req_pos.az, req_pos.el);
+                    }
+
+                    // Called from this thread, with no lock held
+                    if (target_callback)
+                        target_callback(req_pos.az, req_pos.el);
+                }
             }
-            else
-            {
-                rotator_handler_mtx.unlock();
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                rotator_handler_mtx.lock();
-            }
-            rotator_handler_mtx.unlock();
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(sleep_ms));
         }
     }
 
@@ -260,6 +310,9 @@ namespace satdump
 
     nlohmann::json ObjectTracker::getRotatorConfig()
     {
+        // meridian_flip_correction is also read by updateNextPass(), under general_mutex
+        std::lock_guard<std::mutex> lock_rot(rotator_handler_mtx);
+        std::lock_guard<std::mutex> lock_gen(general_mutex);
         nlohmann::json v;
         v["update_period"] = rotator_update_period;
         v["park_while_idle"] = rotator_park_while_idle;
@@ -276,6 +329,9 @@ namespace satdump
 
     void ObjectTracker::setRotatorConfig(nlohmann::json v)
     {
+        // meridian_flip_correction is also read by updateNextPass(), under general_mutex
+        std::lock_guard<std::mutex> lock_rot(rotator_handler_mtx);
+        std::lock_guard<std::mutex> lock_gen(general_mutex);
         rotator_update_period = getValueOrDefault(v["update_period"], rotator_update_period);
         rotator_park_while_idle = getValueOrDefault(v["park_while_idle"], rotator_park_while_idle);
         rotator_park_position = getValueOrDefault(v["park_position"], rotator_park_position);
