@@ -57,15 +57,32 @@ namespace ziq
 
     int ziq_writer::compress_and_write(uint8_t *input, size_t size)
     {
+        size_t written = 0;
         zstd_input = {input, size, 0};
-        zstd_output = {output_compressed, max_buffer_size, 0};
+        zstd_output = {output_compressed, max_buffer_size * sizeof(complex_t), 0};
 
         while (zstd_input.pos < zstd_input.size)
-            ZSTD_compressStream2(zstd_ctx, &zstd_output, &zstd_input, ZSTD_e_continue);
+        {
+            size_t err = ZSTD_compressStream2(zstd_ctx, &zstd_output, &zstd_input, ZSTD_e_continue);
+            if (ZSTD_isError(err))
+            {
+                logger->error("ZIQ compression error : %s", ZSTD_getErrorName(err));
+                break;
+            }
+
+            // Write out a full output buffer, so zstd has room to go on
+            if (zstd_output.pos == zstd_output.size)
+            {
+                stream.write((char *)output_compressed, zstd_output.pos);
+                written += zstd_output.pos;
+                zstd_output.pos = 0;
+            }
+        }
 
         stream.write((char *)output_compressed, zstd_output.pos);
+        written += zstd_output.pos;
 
-        return zstd_output.pos;
+        return written;
     }
 
     int ziq_writer::write(complex_t *input, int size)
@@ -145,6 +162,7 @@ namespace ziq
             // Init buffer
             output_decompressed = new uint8_t[max_buffer_size * sizeof(complex_t)];
             compressed_buffer = new uint8_t[ZIQ_DECOMPRESS_BUFSIZE];
+            zstd_input = {compressed_buffer, 0, 0};
         }
 
         if (cfg.bits_per_sample == 8)
@@ -187,21 +205,30 @@ namespace ziq
                 if (ZSTD_isError(err))
                     return false;
                 stream.seekg(annotation_size + 22);
+                zstd_input = {compressed_buffer, 0, 0};
             }
-            while ((size_t)stream.tellg() < pos + annotation_size + 22)
+
+            // The decompressed data is skipped, so the whole buffer is reused for each call.
+            // A full output means zstd may hold more, so go on until it is drained as well.
+            bool output_full = false;
+            while (zstd_input.pos < zstd_input.size || output_full || (size_t)stream.tellg() < pos + annotation_size + 22)
             {
-                stream.read((char *)compressed_buffer, ZIQ_DECOMPRESS_BUFSIZE);
-                size_t read_size = stream.gcount(); // Short at the end of the file
-                if (read_size == 0)
-                    break;
-                zstd_input = {compressed_buffer, read_size, 0};
-                zstd_output = {output_decompressed, max_buffer_size, 0};
-                while (zstd_input.pos < zstd_input.size)
+                if (zstd_input.pos == zstd_input.size && !output_full)
                 {
-                    err = ZSTD_decompressStream(zstd_ctx, &zstd_output, &zstd_input);
-                    if (ZSTD_isError(err))
-                        return false;
+                    stream.read((char *)compressed_buffer, ZIQ_DECOMPRESS_BUFSIZE);
+                    size_t read_size = stream.gcount(); // Short at the end of the file
+                    if (read_size == 0)
+                        break;
+                    zstd_input = {compressed_buffer, read_size, 0};
                 }
+                zstd_output = {output_decompressed, max_buffer_size * sizeof(complex_t), 0};
+                err = ZSTD_decompressStream(zstd_ctx, &zstd_output, &zstd_input);
+                if (ZSTD_isError(err))
+                {
+                    zstd_input.pos = zstd_input.size;
+                    return false;
+                }
+                output_full = zstd_output.pos == zstd_output.size;
             }
         }
         else
@@ -215,27 +242,36 @@ namespace ziq
 
     int ziq_reader::decompress_at_least(int size)
     {
-        while (decompressed_cnt <= size && !stream.eof())
+        while (decompressed_cnt < size)
         {
-            stream.read((char *)compressed_buffer, ZIQ_DECOMPRESS_BUFSIZE);
-            size_t read_size = stream.gcount(); // Short at the end of the file
-            if (read_size == 0)
+            // The whole buffer is output space. Once it is full, stop: what is left of the
+            // compressed block stays in zstd_input (and zstd) for the next call.
+            size_t space = max_buffer_size * sizeof(complex_t) - decompressed_cnt;
+            if (space == 0)
                 break;
 
-            zstd_input = {compressed_buffer, read_size, 0};
-            zstd_output = {&output_decompressed[decompressed_cnt], (unsigned long)(max_buffer_size - decompressed_cnt), 0};
-
-            while (zstd_input.pos < zstd_input.size)
+            // Read the next block once zstd has used up the previous one
+            if (zstd_input.pos == zstd_input.size)
             {
-                size_t err = ZSTD_decompressStream(zstd_ctx, &zstd_output, &zstd_input);
-                if (ZSTD_isError(err))
-                {
-                    ZSTD_DCtx_reset(zstd_ctx, ZSTD_reset_session_only);
-                    break;
-                }
+                stream.read((char *)compressed_buffer, ZIQ_DECOMPRESS_BUFSIZE);
+                zstd_input = {compressed_buffer, (size_t)stream.gcount(), 0}; // Short or empty at the end of the file
+            }
+
+            size_t input_pos = zstd_input.pos;
+            zstd_output = {&output_decompressed[decompressed_cnt], space, 0};
+            size_t err = ZSTD_decompressStream(zstd_ctx, &zstd_output, &zstd_input);
+            if (ZSTD_isError(err))
+            {
+                ZSTD_DCtx_reset(zstd_ctx, ZSTD_reset_session_only);
+                zstd_input.pos = zstd_input.size; // Drop the rest of this block
+                continue;
             }
 
             decompressed_cnt += zstd_output.pos;
+
+            // End of the file, and nothing left in zstd either
+            if (zstd_output.pos == 0 && zstd_input.pos == input_pos)
+                break;
         }
 
         if (decompressed_cnt < size)
