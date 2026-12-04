@@ -1,4 +1,6 @@
 #include "common/ziq.h"
+#include "common/dsp/buffer.h"
+#include "helpers/guards.h"
 #include "helpers/temp_files.h"
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -6,6 +8,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <vector>
 #include <zstd.h>
 
@@ -285,4 +288,293 @@ TEST_CASE("ziq::ziq_reader::seekg handles a short final read", "[common][ziq]")
     std::ifstream stream(f.path, std::ios::binary);
     ziq::ziq_reader reader(stream);
     CHECK(reader.seekg(payload.size()));
+}
+
+namespace
+{
+    // Samples that compress very well, but in a pattern, so a sample read twice or out of order is noticed
+    std::vector<complex_t> repeatingSamples(int n)
+    {
+        std::vector<complex_t> out(n);
+        for (int i = 0; i < n; i++)
+            out[i] = complex_t(i % 16, -(i % 16));
+        return out;
+    }
+
+    // Count of samples that differ from expected[offset...]
+    int countMismatches(const std::vector<complex_t> &output, const std::vector<complex_t> &expected, size_t offset)
+    {
+        int mismatches = 0;
+        for (size_t i = 0; i < output.size(); i++)
+            if (output[i].real != expected[offset + i].real || output[i].imag != expected[offset + i].imag)
+                mismatches++;
+        return mismatches;
+    }
+} // namespace
+
+// ziq_reader allocated max_buffer_size * sizeof(complex_t) bytes of decompressed output, but
+// offered zstd only max_buffer_size bytes of it, and spun forever once those were full (#627).
+// A 32-bit read of max_buffer_size samples needs the whole allocation.
+TEST_CASE("ziq::ziq_reader reads a full stream buffer of compressed 32-bit samples", "[common][ziq]")
+{
+    test_helpers::ValueGuard size_guard(dsp::STREAM_BUFFER_SIZE, 4096);
+    const int n = dsp::STREAM_BUFFER_SIZE;
+
+    std::vector<complex_t> input = testSamples(2 * n, 1000);
+    TempFile f("fullbuffer.ziq");
+    writeCompressedZIQ(f.path, zstdFrame(input));
+
+    std::ifstream stream(f.path, std::ios::binary);
+    ziq::ziq_reader reader(stream);
+
+    for (int r = 0; r < 2; r++)
+    {
+        CAPTURE(r);
+        std::vector<complex_t> output(n, complex_t(9, 9));
+        REQUIRE(reader.read(output.data(), n) == 0);
+        CHECK(countMismatches(output, input, (size_t)r * n) == 0);
+    }
+}
+
+// Also #627: one 8192-byte block of compressed input can expand to more than the whole
+// decompression buffer. Its remaining input must be kept for the next read, not spun on.
+TEST_CASE("ziq::ziq_reader reads a block that expands beyond its buffer", "[common][ziq]")
+{
+    const int chunk = GENERATE(1000, 1024);
+    CAPTURE(chunk);
+
+    test_helpers::ValueGuard size_guard(dsp::STREAM_BUFFER_SIZE, 1024);
+    const int n = 64 * dsp::STREAM_BUFFER_SIZE;
+
+    std::vector<complex_t> input = repeatingSamples(n);
+    std::vector<uint8_t> frame = zstdFrame(input);
+    REQUIRE(frame.size() < ZIQ_BLOCK);
+
+    TempFile f("expanding.ziq");
+    writeCompressedZIQ(f.path, frame);
+
+    std::ifstream stream(f.path, std::ios::binary);
+    ziq::ziq_reader reader(stream);
+
+    int mismatches = 0;
+    for (int pos = 0; pos + chunk <= n; pos += chunk)
+    {
+        std::vector<complex_t> output(chunk, complex_t(99, 99));
+        REQUIRE(reader.read(output.data(), chunk) == 0);
+        mismatches += countMismatches(output, input, pos);
+    }
+    CHECK(mismatches == 0);
+}
+
+// Same in ziq_reader::seekg, which decompresses whole blocks to skip them (#627)
+TEST_CASE("ziq::ziq_reader::seekg skips a block that expands beyond its buffer", "[common][ziq]")
+{
+    test_helpers::ValueGuard size_guard(dsp::STREAM_BUFFER_SIZE, 1024);
+
+    std::vector<uint8_t> payload = zstdFrame(repeatingSamples(64 * dsp::STREAM_BUFFER_SIZE));
+    REQUIRE(payload.size() < ZIQ_BLOCK);
+    append(payload, skippableFrame(ZIQ_BLOCK - payload.size(), 0));
+    std::vector<complex_t> after = testSamples(64, 2000);
+    append(payload, zstdFrame(after));
+
+    TempFile f("expandingseek.ziq");
+    writeCompressedZIQ(f.path, payload);
+
+    std::ifstream stream(f.path, std::ios::binary);
+    ziq::ziq_reader reader(stream);
+    REQUIRE(reader.seekg(ZIQ_BLOCK));
+
+    // The first block was skipped whole, so the next samples come from the second frame
+    std::vector<complex_t> output(after.size(), complex_t(9, 9));
+    REQUIRE(reader.read(output.data(), after.size()) == 0);
+    CHECK(countMismatches(output, after, 0) == 0);
+}
+
+namespace
+{
+    // Very compressible samples like repeatingSamples, offset so two frames can be told apart
+    std::vector<complex_t> repeatingSamples(int n, float offset)
+    {
+        std::vector<complex_t> out = repeatingSamples(n);
+        for (auto &s : out)
+            s = complex_t(s.real + offset, s.imag - offset);
+        return out;
+    }
+
+    // One zstd frame per block: each frame is padded to a full block with a skippable frame
+    std::vector<uint8_t> blockPerFrame(const std::vector<std::vector<complex_t>> &frames)
+    {
+        std::vector<uint8_t> payload;
+        for (auto &samples : frames)
+        {
+            std::vector<uint8_t> frame = zstdFrame(samples);
+            REQUIRE(frame.size() + 8 <= ZIQ_BLOCK);
+            append(payload, frame);
+            append(payload, skippableFrame(ZIQ_BLOCK - frame.size(), 0));
+        }
+        return payload;
+    }
+
+    std::vector<complex_t> readSamples(ziq::ziq_reader &reader, int n)
+    {
+        std::vector<complex_t> output(n, complex_t(99, 99));
+        REQUIRE(reader.read(output.data(), n) == 0);
+        return output;
+    }
+} // namespace
+
+// After a partial read, the rest of the block is kept in zstd_input for the next read (#627).
+// A seek backwards resets zstd, so it must drop that input as well, or zstd gets the middle
+// of a frame from the old position.
+TEST_CASE("ziq::ziq_reader::seekg backwards after a partial read", "[common][ziq]")
+{
+    test_helpers::ValueGuard size_guard(dsp::STREAM_BUFFER_SIZE, 1024);
+    const int n = 16 * dsp::STREAM_BUFFER_SIZE, chunk = 1000;
+
+    std::vector<complex_t> a = repeatingSamples(n, 100), b = repeatingSamples(n, 200), c = repeatingSamples(n, 300);
+    TempFile f("seekback.ziq");
+    writeCompressedZIQ(f.path, blockPerFrame({a, b, c}));
+
+    std::ifstream stream(f.path, std::ios::binary);
+    ziq::ziq_reader reader(stream);
+
+    // Into the second frame, which expands beyond the buffer, so its block is only partly used
+    CHECK(countMismatches(readSamples(reader, chunk), a, 0) == 0);
+    REQUIRE(reader.seekg(ZIQ_BLOCK));
+    CHECK(countMismatches(readSamples(reader, chunk), b, 0) == 0);
+    CHECK(countMismatches(readSamples(reader, chunk), b, chunk) == 0);
+
+    SECTION("to an earlier frame")
+    {
+        REQUIRE(reader.seekg(ZIQ_BLOCK));
+        CHECK(countMismatches(readSamples(reader, chunk), b, 0) == 0);
+        CHECK(countMismatches(readSamples(reader, chunk), b, chunk) == 0);
+    }
+
+    SECTION("to the start")
+    {
+        REQUIRE(reader.seekg(0));
+        CHECK(countMismatches(readSamples(reader, chunk), a, 0) == 0);
+        CHECK(countMismatches(readSamples(reader, chunk), a, chunk) == 0);
+    }
+}
+
+// A seek forwards after a partial read must first use up the input kept from the current block
+// (zstd is not reset), then skip to the next block (#627)
+TEST_CASE("ziq::ziq_reader::seekg forwards after a partial read", "[common][ziq]")
+{
+    test_helpers::ValueGuard size_guard(dsp::STREAM_BUFFER_SIZE, 1024);
+    const int n = 16 * dsp::STREAM_BUFFER_SIZE, chunk = 1000;
+
+    std::vector<complex_t> a = repeatingSamples(n, 100), b = repeatingSamples(n, 200), c = repeatingSamples(n, 300);
+    TempFile f("seekforward.ziq");
+    writeCompressedZIQ(f.path, blockPerFrame({a, b, c}));
+
+    std::ifstream stream(f.path, std::ios::binary);
+    ziq::ziq_reader reader(stream);
+
+    CHECK(countMismatches(readSamples(reader, chunk), a, 0) == 0);
+
+    const int skip = GENERATE(1, 2);
+    CAPTURE(skip);
+    REQUIRE(reader.seekg(skip * ZIQ_BLOCK));
+    const std::vector<complex_t> &expected = skip == 1 ? b : c;
+    CHECK(countMismatches(readSamples(reader, chunk), expected, 0) == 0);
+    CHECK(countMismatches(readSamples(reader, chunk), expected, chunk) == 0);
+}
+
+// 8 and 16-bit reads of up to max_buffer_size samples take 2 and 4 times max_buffer_size bytes,
+// more than the max_buffer_size bytes zstd used to be offered (#627)
+TEST_CASE("ziq::ziq_reader reads compressed 8 and 16-bit samples up to a full stream buffer", "[common][ziq]")
+{
+    const int bits = GENERATE(8, 16);
+    const int extra = GENERATE(0, 3);
+    CAPTURE(bits, extra);
+
+    test_helpers::ValueGuard size_guard(dsp::STREAM_BUFFER_SIZE, 4096);
+    const int chunk = dsp::STREAM_BUFFER_SIZE - extra, chunks = 4;
+    const int n = chunk * chunks;
+
+    // Samples that compress, in a pattern that does not repeat within a read
+    std::vector<int> values(2 * n);
+    for (int i = 0; i < 2 * n; i++)
+        values[i] = (i * 7 + i / 509) % 255 - 127;
+
+    std::vector<uint8_t> raw;
+    for (int v : values)
+    {
+        if (bits == 8)
+            raw.push_back((uint8_t)(int8_t)v);
+        else
+        {
+            int16_t v16 = v * 256;
+            raw.push_back(v16 & 0xFF);
+            raw.push_back((v16 >> 8) & 0xFF);
+        }
+    }
+    std::vector<uint8_t> frame(ZSTD_compressBound(raw.size()));
+    size_t ret = ZSTD_compress(frame.data(), frame.size(), raw.data(), raw.size(), 1);
+    REQUIRE_FALSE(ZSTD_isError(ret));
+    frame.resize(ret);
+
+    std::vector<uint8_t> file = ziqHeader("ZIQ_", true, bits, 1000000, "");
+    append(file, frame);
+    TempFile f("smallsamples.ziq");
+    writeBytes(f.path, file);
+
+    std::ifstream stream(f.path, std::ios::binary);
+    ziq::ziq_reader reader(stream);
+
+    const float scale = bits == 8 ? 127.0f : 32767.0f;
+    int mismatches = 0;
+    for (int r = 0; r < chunks; r++)
+    {
+        std::vector<complex_t> output = readSamples(reader, chunk);
+        for (int i = 0; i < chunk; i++)
+        {
+            int k = 2 * (r * chunk + i);
+            float re = bits == 8 ? values[k] : values[k] * 256, im = bits == 8 ? values[k + 1] : values[k + 1] * 256;
+            if (std::fabs(output[i].real - re / scale) > 1e-5f || std::fabs(output[i].imag - im / scale) > 1e-5f)
+                mismatches++;
+        }
+    }
+    CHECK(mismatches == 0);
+}
+
+// ziq_writer had the same mismatch: max_buffer_size * sizeof(complex_t) bytes allocated for the
+// compressed output, but only max_buffer_size offered to zstd, so each write() put out at most
+// max_buffer_size bytes and zstd kept the rest. Random 32-bit samples do not compress.
+TEST_CASE("ziq::ziq_writer writes full stream buffers of incompressible samples", "[common][ziq]")
+{
+    const int n = dsp::STREAM_BUFFER_SIZE, writes = 8;
+    std::vector<complex_t> input(n);
+    std::mt19937 rng(627);
+    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    for (auto &s : input)
+        s = complex_t(dist(rng), dist(rng));
+
+    TempFile f("incompressible.ziq");
+    size_t written = 0;
+    {
+        std::ofstream stream(f.path, std::ios::binary);
+        ziq::ziq_cfg cfg;
+        cfg.is_compressed = true;
+        cfg.bits_per_sample = 32;
+        cfg.samplerate = 1000000;
+        cfg.annotation = "";
+        ziq::ziq_writer writer(cfg, stream);
+        for (int i = 0; i < writes; i++)
+            written += writer.write(input.data(), n);
+    }
+
+    // zstd keeps some of it buffered (the frame is never ended), but far less than all
+    CHECK(written > (size_t)writes * n);
+    CHECK(std::filesystem::file_size(f.path) == 4 + 1 + 1 + 8 + 8 + written);
+
+    // What was written decompresses to the samples, a full stream buffer at a time
+    std::ifstream stream(f.path, std::ios::binary);
+    ziq::ziq_reader reader(stream);
+    std::vector<complex_t> output(n, complex_t(9, 9));
+    REQUIRE(reader.read(output.data(), n) == 0);
+    CHECK(countMismatches(output, input, 0) == 0);
 }
