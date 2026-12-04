@@ -3,6 +3,9 @@
 #include "helpers/satdump_guards.h"
 #include "helpers/wait.h"
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <catch2/catch_test_macros.hpp>
 #include <ctime>
 #include <thread>
@@ -142,4 +145,83 @@ TEST_CASE("ObjectTracker can be used from other threads while it tracks", "[comm
     int calls = rot->set_pos_calls;
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     CHECK(rot->set_pos_calls == calls);
+}
+
+namespace
+{
+    // A rotator that stopped answering: get_pos() blocks until the test releases it (or, so
+    // that a failing test cannot hang, until a timeout)
+    class StalledRotator : public rotator::RotatorHandler
+    {
+    public:
+        std::mutex mtx;
+        std::condition_variable cv;
+        bool entered = false, released = false;
+
+        std::string get_id() { return "unit_stalled_rotator"; }
+        void set_settings(nlohmann::json) {}
+        nlohmann::json get_settings() { return {}; }
+        rotator::rotator_status_t get_pos(float *az, float *el)
+        {
+            std::unique_lock<std::mutex> lock(mtx);
+            entered = true;
+            cv.notify_all();
+            cv.wait_for(lock, std::chrono::seconds(10), [&]() { return released; });
+            *az = 0;
+            *el = 0;
+            return rotator::ROT_ERROR_OK;
+        }
+        rotator::rotator_status_t set_pos(float, float) { return rotator::ROT_ERROR_OK; }
+        void render() {}
+        bool is_connected() { return true; }
+        void connect() {}
+        void disconnect() {}
+
+        bool waitEntered()
+        {
+            std::unique_lock<std::mutex> lock(mtx);
+            return cv.wait_for(lock, test_helpers::kTimeout, [&]() { return entered; });
+        }
+
+        void release()
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            released = true;
+            cv.notify_all();
+        }
+    };
+} // namespace
+
+// The autotrack web handlers read the status while the rotator thread may be waiting for
+// rotctld, which may never answer: they must not wait for it
+TEST_CASE("ObjectTracker status does not wait for a stalled rotator", "[common][tracking][obj_tracker]")
+{
+    test_helpers::EventBusGuard bus;
+    test_helpers::KeplerDbFixture keplers;
+    keplers.add(polarSatellite());
+    satdump::db_keplers->all_ = {keplers.stored(NORAD)};
+
+    auto rot = std::make_shared<StalledRotator>();
+
+    satdump::ObjectTracker tracker;
+    tracker.setObject(satdump::ObjectTracker::TRACKING_SATELLITE, NORAD);
+    tracker.setRotator(rot);
+    tracker.setRotatorEngaged(true);
+    tracker.setRotatorTracking(true);
+
+    REQUIRE(rot->waitEntered());
+
+    // get_pos() is now blocked in the rotator thread
+    auto start = std::chrono::steady_clock::now();
+    nlohmann::json status = tracker.getStatus();
+    image::Image img = tracker.getPolarPlotImg(64);
+    tracker.setRotatorEngaged(true);
+    tracker.setRotator(rot);
+    auto took = std::chrono::steady_clock::now() - start;
+
+    rot->release();
+
+    CHECK(took < std::chrono::seconds(2));
+    CHECK(status["rotator_engaged"] == true);
+    CHECK(img.width() == 64);
 }

@@ -35,10 +35,12 @@ namespace satdump
         double qth_alt = 0;
 
     private: // General configs/utils
-        // The object being tracked, its elements, position and next pass (everything the
-        // backend thread computes) are only read or written under general_mutex. The rotator
-        // state (rotator_*, rot_*) is under rotator_handler_mtx. If both are needed,
-        // rotator_handler_mtx is taken first.
+        // Outside of the GUI, the object being tracked, its elements, position and next pass
+        // (everything the backend thread computes) are read or written under general_mutex,
+        // and the rotator state (rotator_*, rot_*) under rotator_handler_mtx. If both are
+        // needed, rotator_handler_mtx is taken first. Neither is held while the rotator
+        // handler is called. The ImGui render*() functions are not covered yet: they still
+        // read and write this state without a lock.
         TrackingMode tracking_mode = TRACKING_NONE;
         bool has_tle = false, is_gui;
         std::mutex general_mutex;

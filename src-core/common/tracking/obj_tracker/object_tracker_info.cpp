@@ -9,44 +9,46 @@ namespace satdump
         nlohmann::json v;
 
         // Both locks are taken one after the other, never together, so this cannot deadlock
-        // with rotatorth_run(), which takes general_mutex while it holds rotator_handler_mtx
-        general_mutex.lock();
-
-        std::string obj_name = "None";
-        if (tracking_mode == TRACKING_HORIZONS)
-            obj_name = horizonsoptions[current_horizons_id].second;
-        else if (tracking_mode == TRACKING_SATELLITE)
-            obj_name = satoptions[current_satellite_id];
-        v["object_name"] = obj_name;
-        v["sat_current_pos"] = sat_current_pos;
-
-        if (tracking_mode == TRACKING_SATELLITE && satellite_object != nullptr)
+        // with rotatorth_run(), which takes general_mutex while it holds rotator_handler_mtx.
+        // Neither is held while the rotator handler is called, so this does not wait for it.
         {
-            v["sat_azimuth_rate"] = satellite_observation_pos.azimuth_rate * RAD_TO_DEG;
-            v["sat_elevation_rate"] = satellite_observation_pos.elevation_rate * RAD_TO_DEG;
-            v["sat_current_range"] = satellite_observation_pos.range;
+            std::lock_guard<std::mutex> lock(general_mutex);
+
+            std::string obj_name = "None";
+            if (tracking_mode == TRACKING_HORIZONS)
+                obj_name = horizonsoptions[current_horizons_id].second;
+            else if (tracking_mode == TRACKING_SATELLITE)
+                obj_name = satoptions[current_satellite_id];
+            v["object_name"] = obj_name;
+            v["sat_current_pos"] = sat_current_pos;
+
+            if (tracking_mode == TRACKING_SATELLITE && satellite_object != nullptr)
+            {
+                v["sat_azimuth_rate"] = satellite_observation_pos.azimuth_rate * RAD_TO_DEG;
+                v["sat_elevation_rate"] = satellite_observation_pos.elevation_rate * RAD_TO_DEG;
+                v["sat_current_range"] = satellite_observation_pos.range;
+            }
+
+            v["next_aos_time"] = next_aos_time;
+            v["next_los_time"] = next_los_time;
+
+            double timeOffset = 0, ctime = getTime();
+            if (next_aos_time > ctime)
+                timeOffset = next_aos_time - ctime;
+            else
+                timeOffset = next_los_time - ctime;
+
+            v["next_event_in"] = timeOffset;
+            v["next_event_is_aos"] = next_aos_time > ctime;
         }
 
-        v["next_aos_time"] = next_aos_time;
-        v["next_los_time"] = next_los_time;
-
-        double timeOffset = 0, ctime = getTime();
-        if (next_aos_time > ctime)
-            timeOffset = next_aos_time - ctime;
-        else
-            timeOffset = next_los_time - ctime;
-
-        v["next_event_in"] = timeOffset;
-        v["next_event_is_aos"] = next_aos_time > ctime;
-
-        general_mutex.unlock();
-
-        rotator_handler_mtx.lock();
-        v["rotator_engaged"] = rotator_engaged;
-        v["rotator_tracking"] = rotator_tracking;
-        v["rot_current_pos"] = rot_current_pos;
-        v["rot_current_req_pos"] = rot_current_req_pos;
-        rotator_handler_mtx.unlock();
+        {
+            std::lock_guard<std::mutex> lock(rotator_handler_mtx);
+            v["rotator_engaged"] = rotator_engaged;
+            v["rotator_tracking"] = rotator_tracking;
+            v["rot_current_pos"] = rot_current_pos;
+            v["rot_current_req_pos"] = rot_current_req_pos;
+        }
 
         return v;
     }
@@ -101,9 +103,11 @@ namespace satdump
         upcoming_passes_mtx.unlock();
 
         // Draw the current satellite position
-        general_mutex.lock();
-        SatAzEl sat_pos = sat_current_pos;
-        general_mutex.unlock();
+        SatAzEl sat_pos;
+        {
+            std::lock_guard<std::mutex> lock(general_mutex);
+            sat_pos = sat_current_pos;
+        }
 
         if (sat_pos.el > 0)
         {
@@ -116,14 +120,18 @@ namespace satdump
             img.draw_circle(point_x, point_y, 5, color_red, true);
         }
 
-        rotator_handler_mtx.lock();
-        bool rot_connected = rotator_handler && rotator_handler->is_connected();
-        bool rot_engaged = rotator_engaged;
-        SatAzEl rot_pos = rot_current_pos;
-        SatAzEl rot_req_pos = rot_current_req_pos;
-        rotator_handler_mtx.unlock();
+        std::shared_ptr<rotator::RotatorHandler> rot;
+        bool rot_engaged;
+        SatAzEl rot_pos, rot_req_pos;
+        {
+            std::lock_guard<std::mutex> lock(rotator_handler_mtx);
+            rot = rotator_handler;
+            rot_engaged = rotator_engaged;
+            rot_pos = rot_current_pos;
+            rot_req_pos = rot_current_req_pos;
+        }
 
-        if (rot_connected)
+        if (rot && rot->is_connected())
         {
             {
                 float point_x = plot_size / 2;
