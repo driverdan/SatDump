@@ -1,6 +1,8 @@
 #include "json.hpp"
+#include "core/exception.h"
 #include <fstream>
 #include <filesystem>
+#include <iterator>
 
 nlohmann::ordered_json loadJsonFile(std::string path)
 {
@@ -78,16 +80,11 @@ nlohmann::ordered_json perform_json_diff(nlohmann::ordered_json master, nlohmann
 
 nlohmann::ordered_json loadCborFile(std::string path)
 {
-    // Read file
-    std::vector<uint8_t> cbor_data;
+    // Read file. A stream that failed to open never reaches EOF, so check it first
     std::ifstream in_file(path, std::ios::binary);
-    while (!in_file.eof())
-    {
-        uint8_t b;
-        in_file.read((char *)&b, 1);
-        cbor_data.push_back(b);
-    }
+    if (!in_file.is_open() || std::filesystem::is_directory(path))
+        throw satdump_exception("Couldn't open CBOR file " + path);
+    std::vector<uint8_t> cbor_data((std::istreambuf_iterator<char>(in_file)), std::istreambuf_iterator<char>());
     in_file.close();
-    cbor_data.pop_back();
     return nlohmann::json::from_cbor(cbor_data);
 }
