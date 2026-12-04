@@ -49,6 +49,7 @@ namespace proj
     {
         if (proj->proj_dat != nullptr)
             free(proj->proj_dat);
+        proj->proj_dat = nullptr;
     }
 
     bool projection_perform_fwd(const projection_t *proj, double lon, double lat, double *x, double *y)
