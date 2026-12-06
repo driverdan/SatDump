@@ -16,7 +16,8 @@ namespace jpss
 
             double Calculate_Sa_target(int ich, double ang_rad, double PRTtargetRadiance, double PRTradiance);
             double Calculate_Sa_scene(int ich, double ang_rad, double taRadiance, double PRTradiance);
-            void calculate_prt_temps(int ich, double &atemp_prt, double *bptemp_backup, ATMSCalibPkt &convCalData, ATMSHotCalTempPkt &hotCalData, ATMSHealtStatusPkt &engData);
+            void calculate_prt_temps(int ich, double &atemp_prt, ATMSCalibPkt &convCalData, ATMSHotCalTempPkt &hotCalData, ATMSHealtStatusPkt &engData);
+            double calculate_shelf_temp(int shelf, ATMSCalibPkt &convCalData, ATMSHotCalTempPkt &hotCalData, ATMSHealtStatusPkt &engData);
             double calculate_avg_warm_cnt(int pos_y, int ich);
             double calculate_avg_cold_cnt(int pos_y, int ich);
 

@@ -29,7 +29,10 @@ namespace
         double emissivity = 0;
         bool use_quadratic_term = true;
         int map_rc = 2;       // mapRc entry for the redundancy configuration of the scan
-        bool shelf_ok = true; // false: no usable shelf PRT
+        bool shelf_ok = true;       // false: no usable shelf PRT
+        double v_shelf_rc = 0;      // Cable resistance of the V shelf PRT (ohm)
+        bool other_shelves = true;  // false: the K/Ka, W and G shelf PRTs read far from 20 C
+        bool scaled_wg_pam = false; // true: the WG PAM counts differ from the KAV ones
     };
 
     nlohmann::json scanVars(const Options &o)
@@ -52,10 +55,11 @@ namespace
             prt[0] = 1000;
             prt[1] = 0.00385;
         }
+        cal.prtCoeffShelf[SHELF_V][3] = o.v_shelf_rc;
         if (!o.shelf_ok)
         {
-            cal.prtCoeffShelf[1][0] = 0; // R0 = 0 marks a bad PRT
-            cal.prtCoeffShelf[3][0] = 0;
+            cal.prtCoeffShelf[SHELF_V][0] = 0; // R0 = 0 marks a bad PRT
+            cal.prtCoeffShelf[SHELF_G][0] = 0;
         }
         for (int b = 0; b < NUM_ATMS_BANDS; b++)
         {
@@ -69,16 +73,22 @@ namespace
         for (auto &prt : hot.kavPrt)
             prt = 5385;
         hot.kavPamCounts = 10000;
+        // With scaled_wg_pam, R = 2000 * counts / 8000, so 1077 ohm is 4308 counts
+        uint16_t wg_counts = o.scaled_wg_pam ? 4308 : 5385;
         for (auto &prt : hot.wqPrt)
-            prt = 5385;
-        hot.wgPamCounts = 10000;
+            prt = wg_counts;
+        hot.wgPamCounts = o.scaled_wg_pam ? 8000 : 10000;
         hot.valid = true;
 
+        // The shelf PRTs are read with the WG PAM. The V shelf reads 1077 ohm plus its cable
+        // resistance (0.25 or 0.2 ohm per count).
+        uint16_t v_counts = wg_counts + (uint16_t)(o.v_shelf_rc * (o.scaled_wg_pam ? 4 : 5));
+        uint16_t other_counts = o.other_shelves ? wg_counts : 7000;
         ATMSHealtStatusPkt eng = {};
-        eng.data[25] = 5385; // WG shelf PRTs
-        eng.data[26] = 5385; // KKA shelf PRT
-        eng.data[27] = 5385;
-        eng.data[28] = 5385; // V shelf PRT
+        eng.data[25] = other_counts; // W shelf PRT
+        eng.data[26] = other_counts; // KKa shelf PRT
+        eng.data[27] = other_counts; // G shelf PRT
+        eng.data[28] = v_counts;     // V shelf PRT
         eng.data[45] = 0;    // PRT offset counts
         eng.data[72] = 2;    // Redundancy configuration 2 through mapRc, index 1
         eng.valid = true;
@@ -250,4 +260,54 @@ TEST_CASE("JpssATMSCalibrator applies the warm and cold biases of the channel's 
 
     // Linear calibration with Tw = 293.15 - 0.5 K and Tc = 2.73 + 1.0 K
     CHECK_THAT(calibrate(o), WithinRel(5.441654308207e-04, 1e-9));
+}
+
+// The 2-wire shelf PRTs read the PRT plus its cable resistance Rc, the fourth shelf
+// coefficient, which is subtracted (OAD 474-00448-03-02, 3.2.2.1.1.1) (#111). With Rc used as
+// the beta of the Callendar-Van Dusen equation instead, the shelf would read about 20.25 C here.
+TEST_CASE("JpssATMSCalibrator subtracts the cable resistance of the shelf PRT", "[plugins][jpss_support][atms]")
+{
+    Options o;
+    o.v_shelf_rc = 1.0;
+    o.ich = GENERATE(0, 16);
+    CAPTURE(o.ich + 1);
+    CHECK_THAT(calibrate(o), WithinRel(5.390060203803e-04, 1e-9));
+}
+
+// The V shelf temperature is the reflector and receiver temperature of every channel, the W
+// and G channels included (data dictionary reflectorTempOffset, ATBD 6.5.2.2 and 8.2.3) (#111).
+// The other shelves read 1400 ohm, about 104 C, clamped to 40 C: using one of them would change
+// the nonlinearity and the reflector corrections.
+TEST_CASE("JpssATMSCalibrator uses the V shelf temperature for every channel", "[plugins][jpss_support][atms]")
+{
+    Options o;
+    o.other_shelves = false;
+    o.ich = GENERATE(Catch::Generators::range(0, NUM_CHANNELS));
+    CAPTURE(o.ich + 1);
+
+    SECTION("nonlinearity")
+    {
+        CHECK_THAT(calibrate(o), WithinRel(5.390060203803e-04, 1e-9));
+    }
+
+    SECTION("reflector emission")
+    {
+        o.use_quadratic_term = false;
+        o.emissivity = 0.002;
+        // As with every shelf at 20 C
+        Options ref = o;
+        ref.other_shelves = true;
+        CHECK_THAT(calibrate(o), WithinRel(calibrate(ref), 1e-12));
+    }
+}
+
+// The shelf PRTs are converted with the WG PAM, also for the K/Ka and V channels (ATMS
+// calibration data book, 3.3) (#111).
+TEST_CASE("JpssATMSCalibrator reads the shelf PRTs with the WG PAM", "[plugins][jpss_support][atms]")
+{
+    Options o;
+    o.scaled_wg_pam = true;
+    o.ich = GENERATE(0, 2, 15, 21);
+    CAPTURE(o.ich + 1);
+    CHECK_THAT(calibrate(o), WithinRel(5.390060203803e-04, 1e-9));
 }
