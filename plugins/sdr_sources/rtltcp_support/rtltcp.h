@@ -40,7 +40,8 @@ protected:
     // RECONNECT_FIRST_DELAY_MS before the first attempt and twice as long before each of the
     // next ones, up to RECONNECT_MAX_DELAY_MS (about 20 seconds of waits in all). An attempt
     // is given up after RECONNECT_CONNECT_TIMEOUT_MS, for a host that does not answer at all
-    // (16 seconds more at worst).
+    // (16 seconds more at worst). An attempt that connects to a server that then sends nothing
+    // costs RECEIVE_TIMEOUT_MS more (below): about 110 seconds from the stall to giving up.
     static constexpr int RECONNECT_ATTEMPTS = 8;
     static constexpr int RECONNECT_FIRST_DELAY_MS = 250;
     static constexpr int RECONNECT_MAX_DELAY_MS = 4000;

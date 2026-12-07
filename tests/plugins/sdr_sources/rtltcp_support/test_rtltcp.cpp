@@ -828,9 +828,11 @@ TEST_CASE("RTLTCPClient receiveData gives up when a server sends nothing", "[plu
     RTLTCPClient client;
     REQUIRE(client.connectToRTL((char *)"127.0.0.1", server.port()));
 
+    // keep_going ends the wait well after the timeout, so that a timeout that does not work
+    // fails (with "cancelled") instead of hanging
     uint8_t buf[16];
     auto t = std::chrono::steady_clock::now();
-    CHECK_FALSE(client.receiveData(buf, sizeof(buf), []() { return true; }, 300));
+    CHECK_FALSE(client.receiveData(buf, sizeof(buf), [&]() { return secondsSince(t) < 5.0; }, 300));
     CHECK(client.receiveError() == "no data for 300 ms");
     CHECK(secondsSince(t) >= 0.3);
     CHECK(secondsSince(t) < 2.0);
@@ -846,14 +848,16 @@ TEST_CASE("RTLTCPClient receiveData gives up when a server stops sending", "[plu
 
     // What was sent is received
     std::vector<uint8_t> got(dongleInfo().size() + iq.size());
-    REQUIRE(client.receiveData(got.data(), got.size(), []() { return true; }, 2000));
+    auto start = std::chrono::steady_clock::now();
+    REQUIRE(client.receiveData(got.data(), got.size(), [&]() { return secondsSince(start) < 10.0; }, 2000));
 
-    // Then nothing more comes
+    // Then nothing more comes (bounded as above)
     uint8_t buf[16];
     auto t = std::chrono::steady_clock::now();
-    CHECK_FALSE(client.receiveData(buf, sizeof(buf), []() { return true; }, 2000));
+    CHECK_FALSE(client.receiveData(buf, sizeof(buf), [&]() { return secondsSince(t) < 10.0; }, 2000));
     CHECK(client.receiveError() == "no data for 2 s");
     CHECK(secondsSince(t) >= 2.0);
+    CHECK(secondsSince(t) < 5.0);
     client.disconnect();
 }
 
@@ -1147,7 +1151,8 @@ TEST_CASE("RTLTCPSource gives up on a server that accepts connections but sends 
         CHECK(log.contains("RTL-TCP connection lost (no data for 200 ms), trying to reconnect", slog::LOG_ERROR));
         CHECK(log.contains("RTL-TCP reconnected (attempt 1/3)", slog::LOG_INFO));
         CHECK(log.contains("RTL-TCP reconnected (attempt 3/3)", slog::LOG_INFO));
-        CHECK(log.contains("RTL-TCP could not reconnect after 3 attempts", slog::LOG_ERROR));
+        CHECK(log.contains("RTL-TCP server sent no samples after 3 reconnection attempts", slog::LOG_ERROR));
+        CHECK_FALSE(log.contains("could not reconnect"));
         CHECK(server.accepted() == 4); // The first connection, then the 3 attempts
         CHECK(counter.samples == 0);
         source->stop();
@@ -1175,7 +1180,7 @@ TEST_CASE("RTLTCPSource counts the reconnection attempts again once data came", 
         REQUIRE(server->waitForDisconnect());
 
         INFO(log.dump());
-        CHECK_FALSE(log.contains("could not reconnect"));
+        CHECK_FALSE(log.contains("no more samples will be received"));
         CHECK_FALSE(source->has_ended());
         source->stop();
     }

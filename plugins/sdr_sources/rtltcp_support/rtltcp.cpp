@@ -163,6 +163,7 @@ bool RTLTCPSource::reconnect(int &attempt)
         address_port = port;
     }
 
+    bool no_attempt_left = attempt >= reconnect_attempts;
     while (attempt < reconnect_attempts)
     {
         attempt++;
@@ -192,7 +193,11 @@ bool RTLTCPSource::reconnect(int &attempt)
         logger->warn("RTL-TCP reconnection attempt %d/%d failed (%s)", attempt, reconnect_attempts, client.connectError().c_str());
     }
 
-    logger->error("RTL-TCP could not reconnect after %d attempts, no more samples will be received. Stop and start the source to try again.", reconnect_attempts);
+    // Without a single attempt left, the last one did connect, but no samples came
+    if (no_attempt_left)
+        logger->error("RTL-TCP server sent no samples after %d reconnection attempts, no more samples will be received. Stop and start the source to try again.", reconnect_attempts);
+    else
+        logger->error("RTL-TCP could not reconnect after %d attempts, no more samples will be received. Stop and start the source to try again.", reconnect_attempts);
     return false;
 }
 
