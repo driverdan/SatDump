@@ -50,27 +50,37 @@ protected:
     int reconnect_max_delay_ms = RECONNECT_MAX_DELAY_MS;
     int reconnect_connect_timeout_ms = RECONNECT_CONNECT_TIMEOUT_MS;
 
+    // rtl_tcp sends samples without a break (a buffer every half second at worst, at 250 ksps),
+    // so a connection that gave nothing for RECEIVE_TIMEOUT_MS is taken as lost: the network
+    // dropped without closing it, or the server hung
+    static constexpr int RECEIVE_TIMEOUT_MS = 10000;
+    int receive_timeout_ms = RECEIVE_TIMEOUT_MS;
+
     std::thread work_thread;
 
     std::atomic<bool> thread_should_run{false};
     std::mutex reconnect_mtx;
     std::condition_variable reconnect_cv; // Wakes the reconnection wait up when stopping
 
-    bool reconnect();
+    bool reconnect(int &attempt);
 
     void mainThread()
     {
         uint8_t in_buf[8192];
+        // Reconnection attempts made since samples were last received: a server that accepts
+        // the connection but sends nothing does not reset the count, so it is given up on too
+        int reconnect_attempt = 0;
         while (thread_should_run)
         {
             // The buffer is only output once it was filled: never the stale one. Gives up when
-            // stopping, as the server may have stopped sending without closing the connection
-            if (!client.receiveData(in_buf, 8192, [this]() { return thread_should_run.load(); }))
+            // stopping, or when nothing comes, as the server may have stopped sending without
+            // closing the connection
+            if (!client.receiveData(in_buf, 8192, [this]() { return thread_should_run.load(); }, receive_timeout_ms))
             {
                 if (!thread_should_run)
                     break;
                 logger->error("RTL-TCP connection lost (%s), trying to reconnect", client.receiveError().c_str());
-                if (!reconnect())
+                if (!reconnect(reconnect_attempt))
                 {
                     // Idle until the source is stopped (starting it again connects again)
                     if (thread_should_run)
@@ -79,6 +89,7 @@ protected:
                 }
                 continue;
             }
+            reconnect_attempt = 0;
 
             for (int i = 0; i < (int)8192 / 2; i++)
                 output_stream->writeBuf[i] = complex_t((in_buf[i * 2 + 0] - 127.4f) / 128.0f, (in_buf[i * 2 + 1] - 127.4f) / 128.0f);

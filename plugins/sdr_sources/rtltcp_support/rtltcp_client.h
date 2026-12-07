@@ -242,9 +242,15 @@ public:
     // With keep_going, the data is waited for RECEIVE_POLL_MS at a time, and the wait given
     // up once keep_going() returns false: a server that stops sending without closing the
     // connection does not block the caller forever.
-    bool receiveData(uint8_t* buf, size_t count, std::function<bool()> keep_going = nullptr) {
+    // With keep_going and a positive idle_timeout_ms, it also fails ("no data for ...") once
+    // nothing was received for idle_timeout_ms: rtl_tcp never stops sending, so the connection
+    // is then dead (network gone without a FIN or RST, or a hung server, which TCP keepalive
+    // would not detect as its kernel still answers). Only the time spent waiting in this call
+    // counts, not the time the caller takes between calls.
+    bool receiveData(uint8_t* buf, size_t count, std::function<bool()> keep_going = nullptr, int idle_timeout_ms = 0) {
         int received = 0;
         int ret = 0;
+        auto last_data = std::chrono::steady_clock::now();
         while (received < (int)count) {
             if (keep_going) {
                 if (!keep_going()) {
@@ -267,7 +273,13 @@ public:
                     return false;
                 }
 #endif
-                if (n == 0) { continue; }
+                if (n == 0) {
+                    if (idle_timeout_ms > 0 && std::chrono::steady_clock::now() - last_data >= std::chrono::milliseconds(idle_timeout_ms)) {
+                        receive_error = "no data for " + idleTimeoutText(idle_timeout_ms);
+                        return false;
+                    }
+                    continue;
+                }
                 // On a socket error or hang-up, the read below reports it
             }
 #ifdef _WIN32
@@ -290,6 +302,7 @@ public:
                 return false;
             }
             received += ret;
+            last_data = std::chrono::steady_clock::now();
         }
         return true;
     }
@@ -400,6 +413,11 @@ private:
 #endif
 
     static const int RECEIVE_POLL_MS = 50;
+
+    // "10 s", or "300 ms" when not whole seconds
+    static std::string idleTimeoutText(int ms) {
+        return ms % 1000 == 0 ? std::to_string(ms / 1000) + " s" : std::to_string(ms) + " ms";
+    }
 
 #ifdef _WIN32
     SOCKET sock;
