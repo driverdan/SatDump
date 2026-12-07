@@ -51,17 +51,78 @@ namespace
     }
 
     // A RTLTCPSource that tries to reconnect with other delays than the default ones, which
-    // add up to about 20 seconds
+    // add up to about 20 seconds, and may take a connection as lost after less than the 10
+    // seconds without data of the default
     class QuickRetrySource : public RTLTCPSource
     {
     public:
-        QuickRetrySource(int attempts, int first_delay_ms, int max_delay_ms, int connect_timeout_ms = 2000) : RTLTCPSource(RTLTCPSource::getAvailableSources()[0])
+        QuickRetrySource(int attempts, int first_delay_ms, int max_delay_ms, int connect_timeout_ms = 2000, int receive_timeout = RECEIVE_TIMEOUT_MS)
+            : RTLTCPSource(RTLTCPSource::getAvailableSources()[0])
         {
             reconnect_attempts = attempts;
             reconnect_first_delay_ms = first_delay_ms;
             reconnect_max_delay_ms = max_delay_ms;
             reconnect_connect_timeout_ms = connect_timeout_ms;
+            receive_timeout_ms = receive_timeout;
         }
+    };
+
+    // A server that accepts every connection and then sends nothing, as a hung rtl_tcp whose
+    // system still accepts connections. accepted() counts the connections.
+    class SilentServer
+    {
+    private:
+        int listen_fd = -1;
+        int listen_port = 0;
+        std::vector<int> clients;
+        std::atomic<int> count{0};
+        std::atomic<bool> should_stop{false};
+        std::thread th;
+
+    public:
+        SilentServer()
+        {
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+            socklen_t len = sizeof(addr);
+            if (listen_fd < 0 || bind(listen_fd, (sockaddr *)&addr, len) < 0 || listen(listen_fd, 8) < 0)
+                throw std::runtime_error("SilentServer: cannot listen");
+            getsockname(listen_fd, (sockaddr *)&addr, &len);
+            listen_port = ntohs(addr.sin_port);
+            th = std::thread(
+                [this]()
+                {
+                    while (!should_stop)
+                    {
+                        pollfd p{listen_fd, POLLIN, 0};
+                        if (poll(&p, 1, 20) <= 0)
+                            continue;
+                        int fd = accept(listen_fd, nullptr, nullptr);
+                        if (fd >= 0)
+                        {
+                            clients.push_back(fd);
+                            count++;
+                        }
+                    }
+                });
+        }
+
+        ~SilentServer()
+        {
+            should_stop = true;
+            th.join();
+            for (int fd : clients)
+                close(fd);
+            close(listen_fd);
+        }
+
+        SilentServer(const SilentServer &) = delete;
+        SilentServer &operator=(const SilentServer &) = delete;
+
+        int port() const { return listen_port; }
+        int accepted() const { return count; }
     };
 
     // A port on which connecting hangs, as with a host that does not answer: the listening
@@ -759,6 +820,83 @@ TEST_CASE("RTLTCPClient receiveData reads nothing once cancelled", "[plugins][sd
     client.disconnect();
 }
 
+// rtl_tcp never stops sending: a connection that gives nothing is dead, even if it was not
+// closed (the network dropped, or the server hung)
+TEST_CASE("RTLTCPClient receiveData gives up when a server sends nothing", "[plugins][sdr_sources][rtltcp]")
+{
+    FakeRtlTcp server({}, false, 0, AfterIQ::Stall);
+    RTLTCPClient client;
+    REQUIRE(client.connectToRTL((char *)"127.0.0.1", server.port()));
+
+    // keep_going ends the wait well after the timeout, so that a timeout that does not work
+    // fails (with "cancelled") instead of hanging
+    uint8_t buf[16];
+    auto t = std::chrono::steady_clock::now();
+    CHECK_FALSE(client.receiveData(buf, sizeof(buf), [&]() { return secondsSince(t) < 5.0; }, 300));
+    CHECK(client.receiveError() == "no data for 300 ms");
+    CHECK(secondsSince(t) >= 0.3);
+    CHECK(secondsSince(t) < 2.0);
+    client.disconnect();
+}
+
+TEST_CASE("RTLTCPClient receiveData gives up when a server stops sending", "[plugins][sdr_sources][rtltcp]")
+{
+    std::vector<uint8_t> iq(1000, 100);
+    FakeRtlTcp server(iq, true, 0, AfterIQ::Stall);
+    RTLTCPClient client;
+    REQUIRE(client.connectToRTL((char *)"127.0.0.1", server.port()));
+
+    // What was sent is received
+    std::vector<uint8_t> got(dongleInfo().size() + iq.size());
+    auto start = std::chrono::steady_clock::now();
+    REQUIRE(client.receiveData(got.data(), got.size(), [&]() { return secondsSince(start) < 10.0; }, 2000));
+
+    // Then nothing more comes (bounded as above)
+    uint8_t buf[16];
+    auto t = std::chrono::steady_clock::now();
+    CHECK_FALSE(client.receiveData(buf, sizeof(buf), [&]() { return secondsSince(t) < 10.0; }, 2000));
+    CHECK(client.receiveError() == "no data for 2 s");
+    CHECK(secondsSince(t) >= 2.0);
+    CHECK(secondsSince(t) < 5.0);
+    client.disconnect();
+}
+
+// The timeout is the time without data, not the time to fill the buffer, and the time the
+// caller takes between two calls does not count
+TEST_CASE("RTLTCPClient receiveData does not give up on a slow server", "[plugins][sdr_sources][rtltcp]")
+{
+    // 4000 bytes per second, in pieces every 5 ms
+    FakeRtlTcp server({}, true, 2000);
+    RTLTCPClient client;
+    REQUIRE(client.connectToRTL((char *)"127.0.0.1", server.port()));
+
+    std::vector<uint8_t> buf(2000);
+    auto t = std::chrono::steady_clock::now();
+    CHECK(client.receiveData(buf.data(), buf.size(), []() { return true; }, 200));
+    INFO(client.receiveError());
+    CHECK(secondsSince(t) > 0.3); // Much more than the timeout
+
+    // A caller slower than the timeout: the data waits in the socket
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    CHECK(client.receiveData(buf.data(), 100, []() { return true; }, 200));
+    client.disconnect();
+}
+
+// Without a timeout, only stopping ends the wait, as before
+TEST_CASE("RTLTCPClient receiveData without a timeout waits until cancelled", "[plugins][sdr_sources][rtltcp]")
+{
+    FakeRtlTcp server({}, false, 0, AfterIQ::Stall);
+    RTLTCPClient client;
+    REQUIRE(client.connectToRTL((char *)"127.0.0.1", server.port()));
+
+    uint8_t buf[16];
+    auto t = std::chrono::steady_clock::now();
+    CHECK_FALSE(client.receiveData(buf, sizeof(buf), [&]() { return secondsSince(t) < 0.5; }));
+    CHECK(client.receiveError() == "cancelled");
+    CHECK(secondsSince(t) >= 0.5);
+    client.disconnect();
+}
+
 TEST_CASE("RTLTCPSource start configures the dongle", "[plugins][sdr_sources][rtltcp]")
 {
     FakeRtlTcp server;
@@ -965,6 +1103,109 @@ TEST_CASE("RTLTCPSource stop does not hang when the server stops sending", "[plu
     auto commands = server->commands();
     REQUIRE(commands.size() == 8);
     CHECK(commands.back() == Command{CMD_BIAS_TEE, 0});
+}
+
+// The network dropping without the connection being closed (cable pulled, NAT timeout) went
+// unnoticed: no reconnection, and has_ended() never turned true, "satdump legacy live" idled
+TEST_CASE("RTLTCPSource takes a connection that gives no data as lost and reconnects", "[plugins][sdr_sources][rtltcp]")
+{
+    cli_test::LogCapture log;
+    std::vector<uint8_t> first_iq(8192 * 2, 100);
+    auto first = std::make_unique<FakeRtlTcp>(first_iq, false, 0, AfterIQ::Stall);
+    int port = first->port();
+
+    auto source = setUp(std::make_shared<QuickRetrySource>(50, 20, 50, 2000, 300), port);
+    source->start();
+    {
+        Counter counter(source);
+        REQUIRE(first->waitForCommands(7).size() == 7);
+        REQUIRE(test_helpers::waitUntil([&]() { return log.contains("RTL-TCP connection lost (no data for 300 ms), trying to reconnect", slog::LOG_ERROR); }, std::chrono::seconds(10)));
+        CHECK(counter.samples == first_iq.size() / 2);
+        first.reset();
+
+        // The server comes back
+        FakeRtlTcp second(std::vector<uint8_t>(8192 * 2, 200), false, 0, AfterIQ::Silence, port);
+        CHECK(second.waitForCommands(7).size() == 7);
+        CHECK(test_helpers::waitUntil([&]() { return counter.samples >= first_iq.size() / 2 + 8192; }, std::chrono::seconds(10)));
+
+        INFO(log.dump());
+        CHECK(log.contains("RTL-TCP reconnected", slog::LOG_INFO));
+        CHECK_FALSE(source->has_ended());
+        source->stop();
+    }
+}
+
+// Each reconnection to a server that accepts the connection but sends nothing succeeds, which
+// would start the attempts over: the source would reconnect forever instead of ending
+TEST_CASE("RTLTCPSource gives up on a server that accepts connections but sends nothing", "[plugins][sdr_sources][rtltcp]")
+{
+    cli_test::LogCapture log;
+    SilentServer server;
+    auto source = setUp(std::make_shared<QuickRetrySource>(3, 10, 20, 2000, 200), server.port());
+    source->start();
+    {
+        Counter counter(source);
+        REQUIRE(test_helpers::waitUntil([&]() { return source->has_ended(); }, std::chrono::seconds(10)));
+
+        INFO(log.dump());
+        CHECK(log.contains("RTL-TCP connection lost (no data for 200 ms), trying to reconnect", slog::LOG_ERROR));
+        CHECK(log.contains("RTL-TCP reconnected (attempt 1/3)", slog::LOG_INFO));
+        CHECK(log.contains("RTL-TCP reconnected (attempt 3/3)", slog::LOG_INFO));
+        CHECK(log.contains("RTL-TCP server sent no samples after 3 reconnection attempts", slog::LOG_ERROR));
+        CHECK_FALSE(log.contains("could not reconnect"));
+        CHECK(server.accepted() == 4); // The first connection, then the 3 attempts
+        CHECK(counter.samples == 0);
+        source->stop();
+    }
+}
+
+// Data that comes after a reconnection starts the attempts over
+TEST_CASE("RTLTCPSource counts the reconnection attempts again once data came", "[plugins][sdr_sources][rtltcp]")
+{
+    cli_test::LogCapture log;
+    auto server = std::make_unique<FakeRtlTcp>(std::vector<uint8_t>(8192, 100), false, 0, AfterIQ::Close);
+    int port = server->port();
+    auto source = setUp(std::make_shared<QuickRetrySource>(2, 200, 200), port);
+    source->start();
+    {
+        Drain drain(source);
+        // More losses than attempts, each one after data came
+        for (int i = 0; i < 3; i++)
+        {
+            REQUIRE(server->waitForDisconnect());
+            server.reset();
+            server = std::make_unique<FakeRtlTcp>(std::vector<uint8_t>(8192, 100), false, 0, AfterIQ::Close, port);
+            REQUIRE(server->waitForCommands(7).size() == 7);
+        }
+        REQUIRE(server->waitForDisconnect());
+
+        INFO(log.dump());
+        CHECK_FALSE(log.contains("no more samples will be received"));
+        CHECK_FALSE(source->has_ended());
+        source->stop();
+    }
+}
+
+// A dongle streaming at the lowest samplerate, and a pipeline slower than the timeout for a
+// while, are not taken as a lost connection
+TEST_CASE("RTLTCPSource does not take a slow stream or a slow reader as a lost connection", "[plugins][sdr_sources][rtltcp]")
+{
+    cli_test::LogCapture log;
+    FakeRtlTcp server({}, false, 250000);
+    auto source = setUp(std::make_shared<QuickRetrySource>(3, 10, 20, 2000, 300), server.port(), nlohmann::json::object(), 1694100000, 250000);
+    source->start();
+
+    // Nothing reads for longer than the timeout
+    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    {
+        Counter counter(source);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        CHECK(counter.samples > 100000);
+        source->stop();
+    }
+    INFO(log.dump());
+    CHECK_FALSE(log.contains("connection lost"));
+    CHECK(server.commands().size() >= 7);
 }
 
 // When rtl_tcp exits, the source used to output its last buffer again and again, forever,

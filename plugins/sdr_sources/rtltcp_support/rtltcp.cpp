@@ -148,8 +148,10 @@ void RTLTCPSource::configure()
 }
 
 // Tries to connect again after the connection was lost, and configures the dongle again.
-// Returns false once every attempt failed, or when the source is being stopped.
-bool RTLTCPSource::reconnect()
+// Returns false once every attempt failed, or when the source is being stopped. attempt is the
+// number of attempts already made, which the caller resets once samples come again: the
+// delays and the limit then go on from there when a new connection is lost before that.
+bool RTLTCPSource::reconnect(int &attempt)
 {
     client.disconnect();
 
@@ -161,9 +163,17 @@ bool RTLTCPSource::reconnect()
         address_port = port;
     }
 
-    int delay_ms = reconnect_first_delay_ms;
-    for (int attempt = 1; attempt <= reconnect_attempts; attempt++)
+    bool no_attempt_left = attempt >= reconnect_attempts;
+    while (attempt < reconnect_attempts)
     {
+        attempt++;
+
+        // Doubled before each attempt after the first, up to the maximum
+        int delay_ms = reconnect_first_delay_ms;
+        for (int i = 1; i < attempt && delay_ms < reconnect_max_delay_ms; i++)
+            delay_ms *= 2;
+        delay_ms = (std::min)(delay_ms, reconnect_max_delay_ms); // (std::min): min may be a macro of windows.h
+
         // The wait ends early when stop() is called
         {
             std::unique_lock<std::mutex> lock(reconnect_mtx);
@@ -181,10 +191,13 @@ bool RTLTCPSource::reconnect()
         if (!thread_should_run)
             return false;
         logger->warn("RTL-TCP reconnection attempt %d/%d failed (%s)", attempt, reconnect_attempts, client.connectError().c_str());
-        delay_ms = (std::min)(delay_ms * 2, reconnect_max_delay_ms); // (std::min): min may be a macro of windows.h
     }
 
-    logger->error("RTL-TCP could not reconnect after %d attempts, no more samples will be received. Stop and start the source to try again.", reconnect_attempts);
+    // Without a single attempt left, the last one did connect, but no samples came
+    if (no_attempt_left)
+        logger->error("RTL-TCP server sent no samples after %d reconnection attempts, no more samples will be received. Stop and start the source to try again.", reconnect_attempts);
+    else
+        logger->error("RTL-TCP could not reconnect after %d attempts, no more samples will be received. Stop and start the source to try again.", reconnect_attempts);
     return false;
 }
 
