@@ -6,6 +6,7 @@
 #include "helpers/temp_files.h"
 #include "helpers/wait.h"
 #include "init.h"
+#include "nlohmann/json_utils.h"
 #include <atomic>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -524,6 +525,31 @@ TEST_CASE("updateDCPs() skips downloads that are not PDT or HADS files", "[plugi
         CHECK(readFile(f.tmp.file("PDTS_COMPRESSED.txt")) == pdtLine("ABCDEF99") + "\n");
         CHECK(goes_cfg["last_pdt_update"] == 0);
         CHECK_FALSE(std::filesystem::exists(f.tmp.file("PDTS_COMPRESSED.txt.new")));
+    }
+
+    // #638: it read and saved the main config on the scheduler thread while the UI could be
+    // changing it. It now uses it only under satdump_cfg.mtx, which the UI holds to change it.
+    SECTION("the config is only read and saved under its mutex")
+    {
+        goes_cfg["pdt_urls"] = {url("pdts.txt")};
+        goes_cfg["hads_urls"] = {url("hads.txt")};
+
+        // Declared before the lock, so that if a check throws the lock is released before the
+        // future's destructor waits for the update
+        std::future<void> updated;
+        std::unique_lock<std::recursive_mutex> lock(satdump::satdump_cfg.mtx);
+        updated = std::async(std::launch::async, [] { DCPLoader::update(); });
+        CHECK(updated.wait_for(std::chrono::milliseconds(200)) == std::future_status::timeout);
+        CHECK_FALSE(std::filesystem::exists(f.tmp.file("PDTS_COMPRESSED.txt.new")));
+        CHECK_FALSE(std::filesystem::exists(f.tmp.file("PDTS_COMPRESSED.txt")));
+        CHECK(goes_cfg["last_pdt_update"] == 0);
+        lock.unlock();
+
+        REQUIRE(updated.wait_for(test_helpers::kTimeout) == std::future_status::ready);
+        updated.get();
+        CHECK(goes_cfg["last_pdt_update"].get<time_t>() > 0);
+        CHECK(loadJsonFile(f.tmp.file("settings.json"))["plugin_settings"]["goes_support"]["last_pdt_update"] == goes_cfg["last_pdt_update"]);
+        CHECK(DCPLoader::list().size() == 2);
     }
 
     SECTION("a configuration that cannot be read is reported, not thrown on the scheduler thread")

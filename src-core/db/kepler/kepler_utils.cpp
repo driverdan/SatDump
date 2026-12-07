@@ -271,7 +271,12 @@ namespace satdump
         bool success = true;
         std::vector<KeplerData> new_registry;
 
-        std::string url_str = satdump_cfg.main_cfg["kepler_settings"]["url_template"].get<std::string>();
+        std::string url_str;
+        {
+            // Called by updateKeplerDatabase(), away from the UI thread (#638)
+            std::lock_guard<std::recursive_mutex> lock(satdump_cfg.mtx);
+            url_str = satdump_cfg.main_cfg["kepler_settings"]["url_template"].get<std::string>();
+        }
         while (url_str.find("%NORAD%") != std::string::npos)
             url_str.replace(url_str.find("%NORAD%"), 7, std::to_string(norad));
 

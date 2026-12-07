@@ -180,7 +180,10 @@ namespace satdump
                                 if (is_selected != (selected_pipeline.id == pipeline::pipelines[n].id) && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlapped))
                                 {
                                     favourite.erase(favourite.begin() + k);
-                                    satdump_cfg.main_cfg["user"]["favourite_pipelines"].erase(k);
+                                    {
+                                        std::lock_guard<std::recursive_mutex> lock(satdump_cfg.mtx);
+                                        satdump_cfg.main_cfg["user"]["favourite_pipelines"].erase(k);
+                                    }
                                     continue;
                                 }
 
@@ -236,7 +239,10 @@ namespace satdump
                                     if (favourite[i] == n)
                                     {
                                         favourite.erase(favourite.begin() + i);
-                                        satdump_cfg.main_cfg["user"]["favourite_pipelines"].erase(i);
+                                        {
+                                            std::lock_guard<std::recursive_mutex> lock(satdump_cfg.mtx);
+                                            satdump_cfg.main_cfg["user"]["favourite_pipelines"].erase(i);
+                                        }
                                         isfav = false;
                                         break;
                                     }
@@ -246,7 +252,10 @@ namespace satdump
                             else
                             {
                                 favourite.push_back(n);
-                                satdump_cfg.main_cfg["user"]["favourite_pipelines"].push_back(pipeline::pipelines[n].id);
+                                {
+                                    std::lock_guard<std::recursive_mutex> lock(satdump_cfg.mtx);
+                                    satdump_cfg.main_cfg["user"]["favourite_pipelines"].push_back(pipeline::pipelines[n].id);
+                                }
                                 isfav = true;
                                 is_selected = !is_selected;
                             }
