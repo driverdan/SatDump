@@ -13,21 +13,27 @@
 # satdump.desktop (install rules), packages.builder and packages.runner.
 #
 # plugins/external is gitignored but deliberately kept here: it is a place for out-of-tree
-# plugins, which a customised Docker build can add with -DEXTERNAL_PLUGINS=...
+# plugins, which a customised Docker build can add with -DEXTERNAL_PLUGINS=... Only their
+# VCS metadata and build output are left out.
 
-# Local build output, generated files and tool state
+# Local build output, generated files and tool state. Build dirs are matched by name
+# (build, build-coverage, build_release...) so that a root file such as build.sh stays.
 .claude
-build*
+build
+build-*
+build_*
+plugins/external/*/.git
+plugins/external/*/build
+plugins/external/*/build-*
+plugins/external/*/build_*
 output
 srv
 deps
 .cache
 compile_commands.json
 as.predefined
-.clangd
 src-core/satdump_varst.cpp
 vcpkg
-.env
 .directory
 
 # Editor and OS files
@@ -38,6 +44,9 @@ vcpkg
 
 # Secrets that must never end up in an image
 resources/gk2a/EncryptionKeyMessage.bin
+.env
+.env.*
+**/.env
 
 # Version control, CI and code style
 .git
@@ -47,11 +56,15 @@ resources/gk2a/EncryptionKeyMessage.bin
 .forgejo
 .clang-format
 .clang-format-ignore
+.clangd
 
 # Docker files (also keeps a Dockerfile edit from invalidating the `COPY . .` layer)
-Dockerfile
+Dockerfile*
 .dockerignore
 docker-compose*.yml
+docker-compose*.yaml
+compose*.yml
+compose*.yaml
 
 # Other platforms and app stores
 android
