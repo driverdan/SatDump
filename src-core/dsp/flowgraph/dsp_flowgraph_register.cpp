@@ -219,9 +219,9 @@ namespace satdump
                     return v;
                 }
 
-                void setP(nlohmann::json p)
+                bool setP(nlohmann::json p)
                 {
-                    NodeInternal::setP(p);
+                    bool io_changed = NodeInternal::setP(p);
                     if (p.contains("fft_min"))
                         fft.scale_min = p["fft_min"];
                     if (p.contains("fft_max"))
@@ -230,6 +230,8 @@ namespace satdump
 
                     int rate = blk->get_cfg("rate");
                     waterfall.set_rate(rate, wat_rate);
+
+                    return io_changed;
                 }
             };
 

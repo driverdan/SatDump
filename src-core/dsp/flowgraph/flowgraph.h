@@ -8,6 +8,7 @@
 #include "dsp/block.h"
 #include "nlohmann/json.hpp"
 #include "node_int.h"
+#include <algorithm>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -58,8 +59,8 @@ namespace satdump
                  * Overall the concept is :
                  * - A NodeInternal, virtual class that holds the actual
                  * DSP block and potential custom rendering is held by this class
-                 * - IO is updated on request (when NodeInternal->render() returns
-                 * true) based on NodeInternal->blk IO info
+                 * - IO is updated on request (when NodeInternal->render() or
+                 * NodeInternal->setP() returns true) based on NodeInternal->blk IO info
                  * - Nodes can be disabled, to be ignored when the flowgraph runs
                  * - Upon creation, the node position must be set at least once
                  *
@@ -119,17 +120,47 @@ namespace satdump
 
                 private:
                     /**
-                     * @brief Update IR based on internal block. Must be
+                     * @brief Update IO based on internal block. Must be
                      * called on any config / param change that updates
                      * the block's actual IO to sync.
+                     *
+                     * Inputs and outputs that still exist (by position)
+                     * keep their ID, so links to them survive. Links to
+                     * IOs that no longer exist are removed.
                      */
                     void updateIO()
                     {
-                        node_io.clear();
-                        for (auto &io : internal->blk->get_inputs())
-                            node_io.push_back({_f->getNewNodeIOID(&node_io), io.name, false, io.type});
-                        for (auto &io : internal->blk->get_outputs())
-                            node_io.push_back({_f->getNewNodeIOID(&node_io), io.name, true, io.type});
+                        std::vector<int> old_in, old_out;
+                        for (auto &io : node_io)
+                            (io.is_out ? old_out : old_in).push_back(io.id);
+
+                        // The old IO is still in node_io while new IDs are picked, so they can't collide with it
+                        std::vector<InOut> new_io;
+                        auto inputs = internal->blk->get_inputs();
+                        for (size_t i = 0; i < inputs.size(); i++)
+                        {
+                            int id = i < old_in.size() ? old_in[i] : _f->getNewNodeIOID(&new_io);
+                            new_io.push_back({id, inputs[i].name, false, inputs[i].type});
+                        }
+                        auto outputs = internal->blk->get_outputs();
+                        for (size_t i = 0; i < outputs.size(); i++)
+                        {
+                            int id = i < old_out.size() ? old_out[i] : _f->getNewNodeIOID(&new_io);
+                            new_io.push_back({id, outputs[i].name, true, outputs[i].type});
+                        }
+
+                        std::vector<int> removed;
+                        for (size_t i = inputs.size(); i < old_in.size(); i++)
+                            removed.push_back(old_in[i]);
+                        for (size_t i = outputs.size(); i < old_out.size(); i++)
+                            removed.push_back(old_out[i]);
+
+                        node_io = new_io;
+
+                        // Remove links to IOs that no longer exist
+                        auto is_removed = [&removed](int id) { return std::find(removed.begin(), removed.end(), id) != removed.end(); };
+                        auto to_remove = [&is_removed](const Link &l) { return is_removed(l.start) || is_removed(l.end); };
+                        _f->links.erase(std::remove_if(_f->links.begin(), _f->links.end(), to_remove), _f->links.end());
                     }
 
                 public:

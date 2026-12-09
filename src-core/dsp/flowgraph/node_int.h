@@ -75,8 +75,10 @@ namespace satdump
                 /**
                  * @brief set block parameter(s) (and update the GUI)
                  * @param p the parameter(s)
+                 * @return true if the block's IO configuration changed,
+                 * in which case the node IO must be updated
                  */
-                virtual void setP(nlohmann::json p);
+                virtual bool setP(nlohmann::json p);
 
                 /**
                  * @brief get if a node has an error

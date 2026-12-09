@@ -6,6 +6,7 @@
 #include "dsp/io/file_source.h"
 #include "dsp/io/waveform.h"
 #include "dsp/ndsp_test_helpers.h"
+#include "dsp/path/switch.h"
 #include "dsp/utils/add.h"
 #include "dsp/utils/multiply_const.h"
 #include <catch2/catch_test_macros.hpp>
@@ -28,6 +29,7 @@ namespace
         registerNodeSimple<MultiplyConstBlock<float>>(fg, "Utils/Multiply Const FF");
         registerNodeSimple<AddBlock<float>>(fg, "Utils/Add FF");
         registerNodeSimple<WaveformBlock<float>>(fg, "IO/Waveform F");
+        registerNodeSimple<SwitchBlock<float>>(fg, "Utils/Switch FF");
     }
 
     std::shared_ptr<Flowgraph::Node> addBlock(Flowgraph &fg, const std::string &id, nlohmann::json cfg = {})
@@ -46,6 +48,20 @@ namespace
             if (io["is_out"].get<bool>() == out)
                 r.push_back(io["id"].get<int>());
         return r;
+    }
+
+    // All IO ids of a serialized flowgraph must be unique
+    bool ioIdsUnique(const nlohmann::json &fg)
+    {
+        std::set<int> ids;
+        size_t count = 0;
+        for (auto &n : fg["nodes"])
+            for (auto &io : n["io"])
+            {
+                ids.insert(io["id"].get<int>());
+                count++;
+            }
+        return ids.size() == count;
     }
 
     nlohmann::json link(int id, int start, int end) { return {{"id", id}, {"start", start}, {"end", end}}; }
@@ -540,4 +556,204 @@ TEST_CASE("ndsp Flowgraph registry gets one entry per IO type of a block", "[dsp
     registerNodeSimple<MultiplyConstBlock<complex_t>>(fg, "j");
     registerNodeSimple<AddBlock<complex_t>>(fg, "k");
     CHECK(fg.node_internal_registry.size() == before + 11);
+}
+
+TEST_CASE("ndsp NodeInternal setP reports an IO change", "[dsp][flowgraph][node_int]")
+{
+    Flowgraph fg;
+    auto blk = std::make_shared<SwitchBlock<float>>();
+    NodeInternal n(&fg, blk);
+    CHECK(n.setP({{"noutputs", 3}}));
+    CHECK(blk->get_outputs().size() == 3);
+    CHECK_FALSE(n.setP({{"active_id", 1}}));
+    // A rejected key does not hide the IO change of another one
+    CHECK(n.setP({{"noutputs", 2}, {"unknown", 1}}));
+    CHECK(blk->get_outputs().size() == 2);
+    CHECK_FALSE(n.setP({{"unknown", 1}}));
+
+    NodeMissing m(&fg, 1, 1);
+    CHECK_FALSE(m.setP({{"noutputs", 3}}));
+}
+
+TEST_CASE("ndsp Flowgraph updateVars updates the node IO of a variable-driven output count", "[dsp][flowgraph]")
+{
+    Flowgraph fg;
+    registerTestNodes(fg);
+    addBlock(fg, "switch_ff", {{"noutputs", 1}});
+    addBlock(fg, "file_sink_f");
+    addBlock(fg, "file_sink_f");
+    addBlock(fg, "file_sink_f");
+    nlohmann::json j = fg.getJSON();
+    j["vars"] = {{"n", 3.0}};
+    j["nodes"][0]["vars"] = {{"noutputs", "n"}};
+    int out1 = ioIds(j["nodes"][0], true)[0];
+    j["links"] = {link(0, out1, ioIds(j["nodes"][1], false)[0])};
+    fg.setJSON(j);
+
+    fg.updateVars();
+    nlohmann::json j2 = fg.getJSON();
+    CHECK(j2["nodes"][0]["int_cfg"]["noutputs"] == 3);
+    auto outs = ioIds(j2["nodes"][0], true);
+    REQUIRE(outs.size() == 3);
+    CHECK(j2["nodes"][0]["io"][3]["name"] == "out3");
+    // Existing IOs keep their id, so the link survives
+    CHECK(ioIds(j2["nodes"][0], false) == ioIds(j["nodes"][0], false));
+    CHECK(outs[0] == out1);
+    CHECK(ioIdsUnique(j2));
+    CHECK(j2["links"] == j["links"]);
+
+    // Link the new outputs, then shrink: links to the removed outputs go away
+    j2["links"] = {link(0, out1, ioIds(j2["nodes"][1], false)[0]), link(1, outs[1], ioIds(j2["nodes"][2], false)[0]),
+                   link(2, ioIds(j2["nodes"][3], false)[0], outs[2])};
+    fg.setJSON(j2);
+    fg.variables["n"] = 2;
+    fg.updateVars();
+    nlohmann::json j3 = fg.getJSON();
+    CHECK(ioIds(j3["nodes"][0], true) == std::vector<int>{outs[0], outs[1]});
+    REQUIRE(j3["links"].size() == 2);
+    CHECK(j3["links"][0] == j2["links"][0]);
+    CHECK(j3["links"][1] == j2["links"][1]);
+
+    // An expression that does not change the IO leaves everything alone
+    fg.updateVars();
+    CHECK(fg.getJSON() == j3);
+}
+
+TEST_CASE("ndsp Flowgraph setJSON reconciles saved IO with the block IO", "[dsp][flowgraph]")
+{
+    Flowgraph fg;
+    registerTestNodes(fg);
+    addBlock(fg, "switch_ff", {{"noutputs", 3}});
+    addBlock(fg, "file_sink_f");
+    addBlock(fg, "file_sink_f");
+    nlohmann::json j = fg.getJSON();
+    auto outs = ioIds(j["nodes"][0], true);
+    REQUIRE(outs.size() == 3);
+    int sink1 = ioIds(j["nodes"][1], false)[0], sink2 = ioIds(j["nodes"][2], false)[0];
+    j["links"] = {link(0, outs[0], sink1), link(1, outs[2], sink2)};
+
+    SECTION("saved IO has more outputs than the block")
+    {
+        j["nodes"][0]["int_cfg"]["noutputs"] = 1;
+        Flowgraph fg2;
+        registerTestNodes(fg2);
+        fg2.setJSON(j);
+        nlohmann::json j2 = fg2.getJSON();
+        CHECK(ioIds(j2["nodes"][0], true) == std::vector<int>{outs[0]});
+        REQUIRE(j2["links"].size() == 1);
+        CHECK(j2["links"][0] == j["links"][0]);
+    }
+
+    SECTION("saved IO has fewer outputs than the block")
+    {
+        // Drop out2 and out3 from the saved IO (and the link to out3)
+        auto &io = j["nodes"][0]["io"];
+        io.erase(io.end() - 2, io.end());
+        j["links"] = {link(0, outs[0], sink1)};
+        Flowgraph fg2;
+        registerTestNodes(fg2);
+        fg2.setJSON(j);
+        nlohmann::json j2 = fg2.getJSON();
+        auto outs2 = ioIds(j2["nodes"][0], true);
+        REQUIRE(outs2.size() == 3);
+        CHECK(outs2[0] == outs[0]);
+        CHECK(j2["nodes"][0]["io"][2]["name"] == "out2");
+        CHECK(ioIdsUnique(j2));
+        CHECK(j2["links"] == j["links"]);
+    }
+}
+
+TEST_CASE("ndsp Flowgraph setJSON drops links to pins removed on load before ids are reused", "[dsp][flowgraph]")
+{
+    Flowgraph fg;
+    registerTestNodes(fg);
+    addBlock(fg, "switch_ff", {{"noutputs", 3}});
+    addBlock(fg, "switch_ff", {{"noutputs", 1}});
+    addBlock(fg, "file_sink_f");
+    addBlock(fg, "file_sink_f");
+    nlohmann::json j = fg.getJSON();
+    auto a_outs = ioIds(j["nodes"][0], true);
+    auto b_outs = ioIds(j["nodes"][1], true);
+    REQUIRE(a_outs.size() == 3);
+    REQUIRE(b_outs.size() == 1);
+    int sink1 = ioIds(j["nodes"][2], false)[0], sink2 = ioIds(j["nodes"][3], false)[0];
+
+    // A shrinks and B grows on load, so B gets a new pin that could take the id of A's out2
+    j["nodes"][0]["int_cfg"]["noutputs"] = 1;
+    j["nodes"][1]["int_cfg"]["noutputs"] = 2;
+    j["links"] = {link(0, a_outs[1], sink1), link(1, b_outs[0], sink2)};
+
+    Flowgraph fg2;
+    registerTestNodes(fg2);
+    fg2.setJSON(j);
+    nlohmann::json j2 = fg2.getJSON();
+    CHECK(ioIds(j2["nodes"][0], true) == std::vector<int>{a_outs[0]});
+    auto b_outs2 = ioIds(j2["nodes"][1], true);
+    REQUIRE(b_outs2.size() == 2);
+    CHECK(b_outs2[0] == b_outs[0]);
+    CHECK(ioIdsUnique(j2));
+    // The link to A's removed out2 must not end up on B's new out2
+    REQUIRE(j2["links"].size() == 1);
+    CHECK(j2["links"][0] == j["links"][1]);
+}
+
+TEST_CASE("ndsp Flowgraph setJSON does not attach a dangling saved link to a pin added on load", "[dsp][flowgraph]")
+{
+    Flowgraph fg;
+    registerTestNodes(fg);
+    addBlock(fg, "switch_ff", {{"noutputs", 1}});
+    addBlock(fg, "file_sink_f");
+    nlohmann::json j = fg.getJSON();
+    int sink = ioIds(j["nodes"][1], false)[0];
+
+    // The lowest free id, that the pin added on load gets
+    std::set<int> used;
+    for (auto &n : j["nodes"])
+        for (auto &io : n["io"])
+            used.insert(io["id"].get<int>());
+    int free_id = 0;
+    while (used.count(free_id))
+        free_id++;
+
+    // A link to an id no node has (eg, from a node that failed to load)
+    j["nodes"][0]["int_cfg"]["noutputs"] = 2;
+    j["links"] = {link(0, free_id, sink)};
+
+    Flowgraph fg2;
+    registerTestNodes(fg2);
+    fg2.setJSON(j);
+    nlohmann::json j2 = fg2.getJSON();
+    auto outs = ioIds(j2["nodes"][0], true);
+    REQUIRE(outs.size() == 2);
+    CHECK(outs[1] == free_id);
+    CHECK(j2["links"].empty());
+}
+
+TEST_CASE("ndsp Flowgraph setJSON keeps the saved IO and links of missing nodes", "[dsp][flowgraph][missing_node]")
+{
+    Flowgraph fg;
+    registerTestNodes(fg);
+    addBlock(fg, "switch_ff", {{"noutputs", 1}});
+    addBlock(fg, "file_sink_f");
+    addBlock(fg, "file_source_f");
+    nlohmann::json j = fg.getJSON();
+    int sw_in = ioIds(j["nodes"][0], false)[0];
+    int sw_out = ioIds(j["nodes"][0], true)[0];
+    int sink_in = ioIds(j["nodes"][1], false)[0];
+    int src_out = ioIds(j["nodes"][2], true)[0];
+    j["links"] = {link(0, sw_out, sink_in), link(1, src_out, sw_in)};
+    // The switch grows on load, the sink and the source are missing nodes
+    j["nodes"][0]["int_cfg"]["noutputs"] = 2;
+    j["nodes"][1]["int_id"] = "some_plugin_sink";
+    j["nodes"][2]["int_id"] = "some_plugin_source";
+
+    Flowgraph fg2;
+    registerTestNodes(fg2);
+    fg2.setJSON(j);
+    nlohmann::json j2 = fg2.getJSON();
+    CHECK(ioIds(j2["nodes"][0], true).size() == 2);
+    CHECK(j2["nodes"][1]["io"] == j["nodes"][1]["io"]);
+    CHECK(j2["nodes"][2]["io"] == j["nodes"][2]["io"]);
+    CHECK(ioIdsUnique(j2));
+    CHECK(j2["links"] == j["links"]);
 }
