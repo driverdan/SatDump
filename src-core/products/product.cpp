@@ -5,6 +5,7 @@
 #include "logger.h"
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 
 #include "image_product.h"
 #include "punctiform_product.h"
@@ -41,15 +42,12 @@ namespace satdump
             {
                 if (!std::filesystem::exists(file))
                     throw satdump_exception("Bad file : " + file);
+                // A stream that failed to open never reaches EOF, so check it first
                 std::ifstream in_file(file, std::ios::binary);
-                while (!in_file.eof())
-                {
-                    uint8_t b;
-                    in_file.read((char *)&b, 1);
-                    cbor_data.push_back(b);
-                }
+                if (!in_file.is_open() || std::filesystem::is_directory(file))
+                    throw satdump_exception("Couldn't open product file " + file);
+                cbor_data.assign(std::istreambuf_iterator<char>(in_file), std::istreambuf_iterator<char>());
                 in_file.close();
-                cbor_data.pop_back();
             }
             contents = nlohmann::json::from_cbor(cbor_data);
 

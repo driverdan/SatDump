@@ -61,6 +61,16 @@ TEST_CASE("Product load rejects missing or invalid files", "[products][product]"
     Product p;
     CHECK_THROWS(p.load((dir.path / "missing.cbor").string()));
 
+    // Exists but cannot be read as a file. Used to loop forever, growing memory
+    std::filesystem::create_directory(dir.path / "dir.cbor");
+    CHECK_THROWS(p.load((dir.path / "dir.cbor").string()));
+
+    // Exists but cannot be opened
+    std::ofstream((dir.path / "unreadable.cbor").string(), std::ios::binary) << "\x07";
+    std::filesystem::permissions(dir.path / "unreadable.cbor", std::filesystem::perms::none);
+    if (!std::ifstream((dir.path / "unreadable.cbor").string()).is_open())
+        CHECK_THROWS(p.load((dir.path / "unreadable.cbor").string()));
+
     std::ofstream((dir.path / "garbage.cbor").string(), std::ios::binary) << "definitely not cbor";
     CHECK_THROWS(p.load((dir.path / "garbage.cbor").string()));
 
