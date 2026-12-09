@@ -1,18 +1,89 @@
-.vscode
+# Files kept out of the Docker build context.
+#
+# The Dockerfile does `COPY . .` and then builds with BUILD_GUI, PLUGIN_SCRIPTING and
+# BUILD_TOOLS on, so only exclude what that Linux build never reads. Keep this file in
+# step with .gitignore: anything local-only that is ignored there should be ignored here.
+#
+# Patterns are rooted at the context root (`build` matches ./build only); use `**/` to
+# match at any depth. Matching follows Go's filepath.Match, plus `**`.
+#
+# The build needs, among others: CMakeLists.txt, cmake/, src-cli/, src-core/,
+# src-interface/, src-ui/, plugins/, tools/, resources/, std_filesystem/, volk_includes/,
+# LICENSE and README.md (CPack), satdump_cfg.json, satdump.svg, satdump.png and
+# satdump.desktop (install rules), packages.builder and packages.runner.
+#
+# plugins/external is gitignored but deliberately kept here: it is a place for out-of-tree
+# plugins, which a customised Docker build can add with -DEXTERNAL_PLUGINS=... Only their
+# VCS metadata and build output are left out.
+
+# Local build output, generated files and tool state. Build dirs are matched by name
+# (build, build-coverage, build_release...) so that a root file such as build.sh stays.
+.claude
 build
-android/local.properties
-android/SatDump/.cxx
-android/.gradle
-android/SatDump/build
-android/SatDump/assets
-android/.idea
-android/.settings
-android/CMakeFiles
-**/.DS_Store
-resources/gk2a/EncryptionKeyMessage.bin
+build-*
+build_*
+plugins/external/*/.git
+plugins/external/*/build
+plugins/external/*/build-*
+plugins/external/*/build_*
+output
+srv
+deps
+.cache
+compile_commands.json
+as.predefined
+src-core/satdump_varst.cpp
+vcpkg
 .directory
-vcpkg/
-.github
-.git
-docker-compose.yml
+
+# Editor and OS files
+.vscode
+.idea
+**/*.swp
+**/.DS_Store
+
+# Secrets that must never end up in an image
+resources/gk2a/EncryptionKeyMessage.bin
 .env
+.env.*
+**/.env
+
+# Version control, CI and code style
+.git
+.gitignore
+.gitmodules
+.github
+.forgejo
+.clang-format
+.clang-format-ignore
+.clangd
+
+# Docker files (also keeps a Dockerfile edit from invalidating the `COPY . .` layer)
+Dockerfile*
+.dockerignore
+docker-compose*.yml
+docker-compose*.yaml
+compose*.yml
+compose*.yaml
+
+# Other platforms and app stores
+android
+macOS
+windows
+fastlane
+org.satdump.satdump.appdata.xml
+satdump.appdata.xml
+SatDump.yml
+icon.png
+
+# Documentation (BUILD_DOCS is off), tests (BUILD_UNIT_TESTS and BUILD_TESTING are off)
+docs
+Doxyfile.in
+tests
+src-testing
+CONTRIBUTING.md
+third_party.json
+cli_example.png
+cli-init.png
+gui-*.png
+gui_recording.png
