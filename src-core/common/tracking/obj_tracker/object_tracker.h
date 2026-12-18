@@ -2,6 +2,7 @@
 
 #include <vector>
 #include <string>
+#include <atomic>
 #include <mutex>
 #include "libs/predict/predict.h"
 #include <thread>
@@ -34,6 +35,12 @@ namespace satdump
         double qth_alt = 0;
 
     private: // General configs/utils
+        // Outside of the GUI, the object being tracked, its elements, position and next pass
+        // (everything the backend thread computes) are read or written under general_mutex,
+        // and the rotator state (rotator_*, rot_*) under rotator_handler_mtx. If both are
+        // needed, rotator_handler_mtx is taken first. Only the rotator thread calls the
+        // rotator handler, with neither held. The ImGui render*() functions are not covered yet: they still
+        // read and write this state without a lock.
         TrackingMode tracking_mode = TRACKING_NONE;
         bool has_tle = false, is_gui;
         std::mutex general_mutex;
@@ -100,12 +107,12 @@ namespace satdump
         std::vector<HorizonsV> pullHorizonsData(double start_time, double stop_time, int num_points);
 
     private: // Internal threads
-        bool backend_should_run = true;
+        std::atomic<bool> backend_should_run{true};
         std::thread backend_thread;
         void backend_run();
         bool backend_needs_update = true;
 
-        bool rotatorth_should_run = true;
+        std::atomic<bool> rotatorth_should_run{true};
         std::thread rotatorth_thread;
         void rotatorth_run();
 
@@ -132,6 +139,8 @@ namespace satdump
 
         std::mutex rotator_handler_mtx;
         std::shared_ptr<rotator::RotatorHandler> rotator_handler;
+        // Last is_connected() of rotator_handler, as read by the rotator thread
+        bool rotator_connected = false;
 
         double rotator_update_period = 1;
         bool rotator_park_while_idle = false;

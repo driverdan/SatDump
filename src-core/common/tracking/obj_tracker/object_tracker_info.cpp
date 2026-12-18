@@ -8,37 +8,47 @@ namespace satdump
     {
         nlohmann::json v;
 
-        std::string obj_name = "None";
-        if (tracking_mode == TRACKING_HORIZONS)
-            obj_name = horizonsoptions[current_horizons_id].second;
-        else if (tracking_mode == TRACKING_SATELLITE)
-            obj_name = satoptions[current_satellite_id];
-        v["object_name"] = obj_name;
-        v["sat_current_pos"] = sat_current_pos;
-
-        if (tracking_mode == TRACKING_SATELLITE && satellite_object != nullptr)
+        // Both locks are taken one after the other, never together, so this cannot deadlock
+        // with rotatorth_run(), which takes general_mutex while it holds rotator_handler_mtx.
+        // Neither is held while the rotator thread calls the handler, so this does not wait for it.
         {
-            v["sat_azimuth_rate"] = satellite_observation_pos.azimuth_rate * RAD_TO_DEG;
-            v["sat_elevation_rate"] = satellite_observation_pos.elevation_rate * RAD_TO_DEG;
-            v["sat_current_range"] = satellite_observation_pos.range;
+            std::lock_guard<std::mutex> lock(general_mutex);
+
+            std::string obj_name = "None";
+            if (tracking_mode == TRACKING_HORIZONS)
+                obj_name = horizonsoptions[current_horizons_id].second;
+            else if (tracking_mode == TRACKING_SATELLITE)
+                obj_name = satoptions[current_satellite_id];
+            v["object_name"] = obj_name;
+            v["sat_current_pos"] = sat_current_pos;
+
+            if (tracking_mode == TRACKING_SATELLITE && satellite_object != nullptr)
+            {
+                v["sat_azimuth_rate"] = satellite_observation_pos.azimuth_rate * RAD_TO_DEG;
+                v["sat_elevation_rate"] = satellite_observation_pos.elevation_rate * RAD_TO_DEG;
+                v["sat_current_range"] = satellite_observation_pos.range;
+            }
+
+            v["next_aos_time"] = next_aos_time;
+            v["next_los_time"] = next_los_time;
+
+            double timeOffset = 0, ctime = getTime();
+            if (next_aos_time > ctime)
+                timeOffset = next_aos_time - ctime;
+            else
+                timeOffset = next_los_time - ctime;
+
+            v["next_event_in"] = timeOffset;
+            v["next_event_is_aos"] = next_aos_time > ctime;
         }
 
-        v["next_aos_time"] = next_aos_time;
-        v["next_los_time"] = next_los_time;
-
-        double timeOffset = 0, ctime = getTime();
-        if (next_aos_time > ctime)
-            timeOffset = next_aos_time - ctime;
-        else
-            timeOffset = next_los_time - ctime;
-
-        v["next_event_in"] = timeOffset;
-        v["next_event_is_aos"] = next_aos_time > ctime;
-
-        v["rotator_engaged"] = rotator_engaged;
-        v["rotator_tracking"] = rotator_tracking;
-        v["rot_current_pos"] = rot_current_pos;
-        v["rot_current_req_pos"] = rot_current_req_pos;
+        {
+            std::lock_guard<std::mutex> lock(rotator_handler_mtx);
+            v["rotator_engaged"] = rotator_engaged;
+            v["rotator_tracking"] = rotator_tracking;
+            v["rot_current_pos"] = rot_current_pos;
+            v["rot_current_req_pos"] = rot_current_req_pos;
+        }
 
         return v;
     }
@@ -69,9 +79,9 @@ namespace satdump
         img.draw_line(0, plot_size / 2, plot_size - 1, plot_size / 2, color_green);
 
         // Draw the satellite's trace
+        upcoming_passes_mtx.lock();
         if (upcoming_pass_points.size() > 1)
         {
-            upcoming_passes_mtx.lock();
             for (int i = 0; i < (int)upcoming_pass_points.size() - 1; i++)
             {
                 auto &p1 = upcoming_pass_points[i];
@@ -89,40 +99,57 @@ namespace satdump
 
                 img.draw_line(point_x1, point_y1, point_x2, point_y2, color_orange);
             }
-            upcoming_passes_mtx.unlock();
         }
+        upcoming_passes_mtx.unlock();
 
         // Draw the current satellite position
-        if (sat_current_pos.el > 0)
+        SatAzEl sat_pos;
+        {
+            std::lock_guard<std::mutex> lock(general_mutex);
+            sat_pos = sat_current_pos;
+        }
+
+        if (sat_pos.el > 0)
         {
             float point_x = plot_size / 2;
             float point_y = plot_size / 2;
 
-            point_x += az_el_to_plot_x(plot_size, radius, sat_current_pos.az, sat_current_pos.el);
-            point_y -= az_el_to_plot_y(plot_size, radius, sat_current_pos.az, sat_current_pos.el);
+            point_x += az_el_to_plot_x(plot_size, radius, sat_pos.az, sat_pos.el);
+            point_y -= az_el_to_plot_y(plot_size, radius, sat_pos.az, sat_pos.el);
 
             img.draw_circle(point_x, point_y, 5, color_red, true);
         }
 
-        if (rotator_handler && rotator_handler->is_connected())
+        // The handler itself is only called by the rotator thread
+        bool rot_connected, rot_engaged;
+        SatAzEl rot_pos, rot_req_pos;
+        {
+            std::lock_guard<std::mutex> lock(rotator_handler_mtx);
+            rot_connected = rotator_handler && rotator_connected;
+            rot_engaged = rotator_engaged;
+            rot_pos = rot_current_pos;
+            rot_req_pos = rot_current_req_pos;
+        }
+
+        if (rot_connected)
         {
             {
                 float point_x = plot_size / 2;
                 float point_y = plot_size / 2;
 
-                point_x += az_el_to_plot_x(plot_size, radius, rot_current_pos.az, rot_current_pos.el);
-                point_y -= az_el_to_plot_y(plot_size, radius, rot_current_pos.az, rot_current_pos.el);
+                point_x += az_el_to_plot_x(plot_size, radius, rot_pos.az, rot_pos.el);
+                point_y -= az_el_to_plot_y(plot_size, radius, rot_pos.az, rot_pos.el);
 
                 img.draw_circle(point_x, point_y, 9, color_cyan, false);
             }
 
-            if (rotator_engaged)
+            if (rot_engaged)
             {
                 float point_x = plot_size / 2;
                 float point_y = plot_size / 2;
 
-                point_x += az_el_to_plot_x(plot_size, radius, rot_current_req_pos.az, rot_current_req_pos.el);
-                point_y -= az_el_to_plot_y(plot_size, radius, rot_current_req_pos.az, rot_current_req_pos.el);
+                point_x += az_el_to_plot_x(plot_size, radius, rot_req_pos.az, rot_req_pos.el);
+                point_y -= az_el_to_plot_y(plot_size, radius, rot_req_pos.az, rot_req_pos.el);
 
                 img.draw_line(point_x - 5, point_y, point_x - 12, point_y, color_cyan);
                 img.draw_line(point_x + 5, point_y, point_x + 12, point_y, color_cyan);

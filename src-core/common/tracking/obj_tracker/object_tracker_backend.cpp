@@ -15,10 +15,13 @@ namespace satdump
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
-            if (!has_tle)
-                continue;
-
             general_mutex.lock();
+
+            if (!has_tle)
+            {
+                general_mutex.unlock();
+                continue;
+            }
 
             double current_time = getTime() + tracking_time_offset;
 
