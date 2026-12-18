@@ -1,4 +1,5 @@
 # GOES HRIT live decoding from a network rtl_tcp source, with bridged networking.
+# Setup: cp .env.example .env, then edit .env
 # Usage: docker compose -f docker-compose.goes-hrit.yml up -d
 services:
   satdump:
