@@ -1,0 +1,25 @@
+# GOES HRIT live decoding from a network rtl_tcp source, with bridged networking.
+# Setup: cp .env.example .env, then edit .env
+# Usage: docker compose -f docker-compose.goes-hrit.yml up -d
+services:
+  satdump:
+    build:
+      context: .
+      args:
+        # default values, override with .env
+        HOST_UID: ${HOST_UID:-1000}
+        HOST_GID: ${HOST_GID:-1000}
+        CMAKE_BUILD_PARALLEL_LEVEL: ${CMAKE_BUILD_PARALLEL_LEVEL:-}
+    image: satdump:latest
+    command: ${COMMAND:-bash}
+    init: true
+    ports:
+      - '8080:8080'  # satdump --http_server stats
+    volumes:
+      - type: 'tmpfs'
+        target: '/tmp'
+      - type: 'bind'  # map working dir to host
+        source: '${DATA_DIR:-./output}'
+        target: '/srv'
+    restart: 'unless-stopped'
+    stop_grace_period: 3s
